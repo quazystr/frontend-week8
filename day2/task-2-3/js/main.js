@@ -1,3 +1,7 @@
+import { Task } from "./task.js";
+
+export { Task };
+
 export class Task {
   #id;
   #title;
