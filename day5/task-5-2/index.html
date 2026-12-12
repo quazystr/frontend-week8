@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Money</title>
+  </head>
+  <body>
+    <h1>Задание 5.2</h1>
+
+    <label>
+      Цена товара:
+      <input id="price" type="number" value="29.90" step="0.01" />
+    </label>
+
+    <label>
+      Количество:
+      <input id="quantity" type="number" value="3" min="1" />
+    </label>
+
+    <label>
+      Скидка (%):
+      <input id="percent" type="number" value="15" />
+    </label>
+
+    <button id="calculate">Рассчитать</button>
+
+    <pre id="result"></pre>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
