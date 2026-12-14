@@ -1,9 +1,90 @@
 import { Product } from "./models/Product.js";
 import { Money } from "./models/Money.js";
-import { Cart } from "./models/Cart.js";
+import { CartStore } from "./store/CartStore.js";
+import { ValidationError } from "./errors.js";
+
+const store = new CartStore();
 
 const catalogElement = document.getElementById("catalog");
-const resultElement = document.getElementById("result");
+const result = document.getElementById("result");
+const errorOutput = document.getElementById("error");
+const eventsOutput = document.getElementById("events");
+
+const quantity = document.getElementById("quantity");
+const promo = document.getElementById("promo");
+
+const controller = new AbortController();
+const options = { signal: controller.signal };
+
+let events = 0;
+
+function render() {
+  const snapshot = store.snapshot;
+
+  catalogElement.replaceChildren();
+
+  for (const product of snapshot.catalog.products) {
+    const li = document.createElement("li");
+
+    const price = Money.fromKopecks(product.priceKopecks);
+
+    li.textContent =
+      `${product.title} — ${price.format()}` + ` — остаток: ${product.stock}`;
+
+    catalogElement.append(li);
+  }
+
+  result.textContent = JSON.stringify(snapshot.cart, null, 2);
+
+  eventsOutput.textContent = `Количество событий statechange: ${events}`;
+}
+
+store.addEventListener(
+  "statechange",
+  (event) => {
+    events++;
+
+    console.count("statechange");
+    console.dir(event.detail);
+
+    render();
+  },
+  options,
+);
+
+function run(action) {
+  errorOutput.textContent = "";
+
+  try {
+    action();
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      errorOutput.textContent = error.message;
+    } else {
+      errorOutput.textContent = "Неожиданная ошибка";
+    }
+
+    console.error(error);
+  }
+}
+
+function listen(id, action) {
+  document
+    .getElementById(id)
+    .addEventListener("click", () => run(action), options);
+}
+
+listen("add", () => store.add("cable"));
+
+listen("set-quantity", () =>
+  store.setQuantity("cable", Number(quantity.value)),
+);
+
+listen("remove", () => store.remove("cable"));
+
+listen("clear", () => store.clear());
+
+listen("apply-promo", () => store.applyPromo(promo.value.trim()));
 
 async function init() {
   try {
@@ -17,57 +98,31 @@ async function init() {
 
     const products = raw.map((item) => Product.fromJSON(item));
 
-    // Отображение каталога
+    // Временные данные промокодов до задания 6.3
+    const discounts = [
+      { code: "SALE15" },
+      { code: "MINUS500" },
+      { code: "FROM3000" },
+    ];
 
-    for (const product of products) {
-      const item = document.createElement("li");
-
-      const price = Money.fromKopecks(product.priceKopecks);
-
-      item.textContent =
-        `${product.title} — ${price.format()}` + ` — остаток: ${product.stock}`;
-
-      catalogElement.append(item);
-    }
-
-    // Проверка совместимости моделей
-
-    const cart = new Cart();
-
-    const cable = products.find((product) => product.id === "cable");
-
-    cart.add(cable);
-    cart.add(cable);
-    cart.add(cable);
-
-    const items = cart.getItems();
-
-    const total = items.reduce((sum, item) => {
-      const price = Money.fromKopecks(item.priceKopecks);
-
-      return sum.add(price.multiply(item.quantity));
-    }, Money.fromKopecks(0));
-
-    resultElement.textContent = [
-      `Product: ${cable instanceof Product}`,
-      `Cart: ${cart instanceof Cart}`,
-      `Money: ${total instanceof Money}`,
-      "",
-      `Товар: ${cable.title}`,
-      `Количество: ${items[0].quantity}`,
-      `Позиций: ${items.length}`,
-      `Итого в копейках: ${total.kopecks}`,
-      `Итого: ${total.format()}`,
-    ].join("\n");
-
-    console.dir(products);
-    console.dir(cart);
-    console.dir(total);
+    store.setCatalog(products, discounts);
   } catch (error) {
-    resultElement.textContent = error.message;
+    errorOutput.textContent = error.message;
 
     console.error(error);
   }
 }
+
+window.addEventListener(
+  "pagehide",
+  (event) => {
+    if (!event.persisted) {
+      controller.abort();
+    }
+  },
+  options,
+);
+
+render();
 
 init();

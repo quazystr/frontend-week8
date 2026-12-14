@@ -1,6 +1,11 @@
 export class Cart {
   #items = [];
   #promoCode = null;
+  #promoCodes;
+
+  constructor(promoCodes = ["SALE15"]) {
+    this.#promoCodes = new Set(promoCodes);
+  }
 
   add(product) {
     if (!product || typeof product !== "object") {
@@ -48,16 +53,70 @@ export class Cart {
     }
   }
 
+  setQuantity(id, quantity) {
+    const item = this.#items.find((item) => item.id === id);
+
+    if (!item) {
+      throw new RangeError("Позиция не найдена");
+    }
+
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 99 ||
+      quantity > item.stock
+    ) {
+      throw new RangeError("Некорректное количество");
+    }
+
+    if (item.quantity === quantity) {
+      return false;
+    }
+
+    item.quantity = quantity;
+
+    return true;
+  }
+
+  remove(id) {
+    const index = this.#items.findIndex((item) => item.id === id);
+
+    if (index === -1) {
+      throw new RangeError("Позиция не найдена");
+    }
+
+    this.#items.splice(index, 1);
+
+    return true;
+  }
+
+  clear() {
+    if (this.#items.length === 0 && this.#promoCode === null) {
+      return false;
+    }
+
+    this.#items = [];
+    this.#promoCode = null;
+
+    return true;
+  }
+
   getItems() {
     return this.#items.map((item) => ({ ...item }));
   }
 
   setPromoCode(code) {
-    if (code !== null && code !== "SALE15") {
+    if (code !== null && !this.#promoCodes.has(code)) {
       throw new RangeError("Неизвестный промокод");
     }
 
+    if (this.#promoCode === code) {
+      return false;
+    }
+
     this.#promoCode = code;
+
+    return true;
   }
 
   get promoCode() {
@@ -77,39 +136,31 @@ export class Cart {
     };
   }
 
-  static fromJSON(raw, catalog) {
-    const cart = new Cart();
+  static fromJSON(raw, catalog, promoCodes = ["SALE15"]) {
+    const cart = new Cart(promoCodes);
     const problems = [];
 
     function invalid(message) {
       return {
-        cart: new Cart(),
+        cart: new Cart(cart.#promoCodes),
         problems: [message],
       };
     }
-
-    // Проверка общей структуры
 
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return invalid("Некорректные данные корзины");
     }
 
-    // Проверка версии
-
     if (raw.version !== 1) {
       return invalid("Неподдерживаемая версия корзины");
     }
 
-    // Проверка массива и промокода
-
     if (
       !Array.isArray(raw.items) ||
-      (raw.promoCode !== null && raw.promoCode !== "SALE15")
+      (raw.promoCode !== null && !cart.#promoCodes.has(raw.promoCode))
     ) {
       return invalid("Некорректная структура корзины");
     }
-
-    // Проверка всех позиций до восстановления
 
     const ids = new Set();
 
@@ -129,8 +180,6 @@ export class Cart {
 
       ids.add(item.productId);
     }
-
-    // Восстановление товаров
 
     for (const item of raw.items) {
       const { productId, quantity } = item;
