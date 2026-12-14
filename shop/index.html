@@ -12,7 +12,7 @@
 
     <ul id="catalog"></ul>
 
-    <h2>Управление CartStore</h2>
+    <h2>Управление корзиной</h2>
 
     <button id="add">Добавить USB-кабель</button>
 
@@ -26,14 +26,31 @@
     <button id="remove">Удалить USB-кабель</button>
     <button id="clear">Очистить корзину</button>
 
+    <p id="error" role="alert"></p>
+
+    <h2>Промокоды</h2>
+
+    <p>SALE15 — скидка 15%</p>
+    <p>MINUS500 — скидка 500 ₽</p>
+    <p>FROM3000 — скидка 300 ₽ от 3000 ₽</p>
+
     <p>
       <label for="promo">Промокод</label>
       <input id="promo" value="SALE15" />
 
       <button id="apply-promo">Применить</button>
+      <button id="remove-promo">Сбросить</button>
     </p>
 
-    <p id="error" role="alert"></p>
+    <p id="promo-error" role="alert"></p>
+
+    <p id="active-promo"></p>
+
+    <h2>Стоимость корзины</h2>
+
+    <p>Сумма позиций: <strong id="subtotal"></strong></p>
+    <p>Скидка: <strong id="discount"></strong></p>
+    <p>К оплате: <strong id="payable"></strong></p>
 
     <h2>Состояние корзины</h2>
 

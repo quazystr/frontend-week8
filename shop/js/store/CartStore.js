@@ -1,5 +1,6 @@
 import { Cart } from "../models/Cart.js";
 import { Product } from "../models/Product.js";
+import { Money } from "../models/Money.js";
 import { ValidationError } from "../errors.js";
 
 export class CartStore extends EventTarget {
@@ -30,6 +31,30 @@ export class CartStore extends EventTarget {
         items: saved.items,
         promoCode: saved.promoCode,
       },
+    };
+  }
+
+  get totals() {
+    const items = this.#state.cart.getItems();
+
+    const subtotal = items.reduce((sum, item) => {
+      const price = Money.fromKopecks(item.priceKopecks);
+
+      return sum.add(price.multiply(item.quantity));
+    }, Money.fromKopecks(0));
+
+    const discount = this.#discounts.get(this.#state.cart.promoCode);
+
+    const payable = discount
+      ? discount.apply(subtotal)
+      : Money.fromKopecks(subtotal.kopecks);
+
+    const saving = subtotal.subtract(payable);
+
+    return {
+      subtotal,
+      discount: saving,
+      payable,
     };
   }
 

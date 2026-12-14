@@ -1,11 +1,19 @@
-import { CartStore } from "./store/CartStore.js";
-import { Product } from "./models/Product.js";
 import { Money } from "./models/Money.js";
+import { Product } from "./models/Product.js";
+import { CartStore } from "./store/CartStore.js";
 import { ValidationError } from "./errors.js";
+
+import { Discount } from "./discounts/Discount.js";
+import { PercentDiscount } from "./discounts/PercentDiscount.js";
+import { FixedDiscount } from "./discounts/FixedDiscount.js";
+import { ThresholdDiscount } from "./discounts/ThresholdDiscount.js";
+import { createDiscount } from "./discounts/createDiscount.js";
+import { promos } from "./discounts/promos.js";
 
 let passed = 0;
 let total = 0;
-let events = 0;
+
+document.querySelector("h2").textContent = "6.3. Скидки и полиморфизм";
 
 function check(condition, message) {
   total++;
@@ -17,11 +25,125 @@ function check(condition, message) {
   }
 }
 
-const store = new CartStore();
+function checkThrows(fn, ErrorType, message) {
+  let correctError = false;
 
-store.addEventListener("statechange", () => {
-  events++;
-});
+  try {
+    fn();
+  } catch (error) {
+    correctError = error instanceof ErrorType;
+  }
+
+  check(correctError, message);
+}
+
+const discounts = promos.map(createDiscount);
+
+const [percent, fixed, threshold] = discounts;
+
+// Фабрика и наследование
+
+check(
+  percent instanceof PercentDiscount && percent instanceof Discount,
+  "Процентная скидка создана фабрикой",
+);
+
+check(
+  fixed instanceof FixedDiscount && fixed instanceof Discount,
+  "Фиксированная скидка создана фабрикой",
+);
+
+check(
+  threshold instanceof ThresholdDiscount && threshold instanceof Discount,
+  "Пороговая скидка создана фабрикой",
+);
+
+check(percent.code === "SALE15", "Промокод сохранён");
+
+checkThrows(
+  () =>
+    createDiscount({
+      code: "UNKNOWN",
+      type: "unknown",
+    }),
+  ValidationError,
+  "Неизвестный тип скидки",
+);
+
+checkThrows(
+  () =>
+    createDiscount({
+      code: "INVALID",
+      type: "toString",
+    }),
+  ValidationError,
+  "Словарь защищён от унаследованных свойств",
+);
+
+checkThrows(
+  () =>
+    createDiscount({
+      code: "INVALID",
+      type: "fixed",
+      amountKopecks: -100,
+    }),
+  ValidationError,
+  "Некорректная сумма скидки",
+);
+
+checkThrows(
+  () => percent.apply(8970),
+  ValidationError,
+  "apply принимает только Money",
+);
+
+// Процентная скидка
+
+const original = Money.fromKopecks(8970);
+const discounted = percent.apply(original);
+
+check(discounted instanceof Money, "apply возвращает Money");
+
+check(
+  discounted.kopecks === 7624 && original.subtract(discounted).kopecks === 1346,
+  "SALE15 округляет скидку до 1346 копеек",
+);
+
+check(
+  original.kopecks === 8970 && original !== discounted,
+  "Исходный Money не изменяется",
+);
+
+// Фиксированная скидка
+
+check(
+  fixed.apply(Money.fromKopecks(8970)).kopecks === 0,
+  "Итог не становится отрицательным",
+);
+
+check(
+  fixed.apply(Money.fromKopecks(100000)).kopecks === 50000,
+  "Фиксированная скидка 500 рублей",
+);
+
+// Пороговая скидка
+
+check(
+  threshold.apply(Money.fromKopecks(299999)).kopecks === 299999,
+  "Ниже порога скидка не применяется",
+);
+
+check(
+  threshold.apply(Money.fromKopecks(300000)).kopecks === 270000,
+  "Скидка применяется на границе порога",
+);
+
+check(
+  threshold.apply(Money.fromKopecks(400000)).kopecks === 370000,
+  "Скидка применяется выше порога",
+);
+
+// Интеграция с CartStore
 
 const product = Product.fromJSON({
   id: "cable",
@@ -30,258 +152,108 @@ const product = Product.fromJSON({
   stock: 10,
 });
 
-const unavailable = Product.fromJSON({
-  id: "monitor",
-  title: "Монитор",
-  priceKopecks: 1999000,
-  stock: 0,
+const store = new CartStore();
+
+let events = 0;
+
+store.addEventListener("statechange", () => {
+  events++;
 });
 
-function quantity() {
-  return store.snapshot.cart.items[0]?.quantity;
-}
+store.setCatalog([product], discounts);
 
-function changed(fn) {
-  const before = events;
-
-  return fn() === true && events === before + 1;
-}
-
-function rejected(fn) {
-  const before = store.snapshot;
-  const beforeEvents = events;
-
-  try {
-    fn();
-  } catch (error) {
-    const after = store.snapshot;
-
-    const sameItems =
-      before.cart.items.length === after.cart.items.length &&
-      before.cart.items.every(
-        (item, index) =>
-          item.productId === after.cart.items[index].productId &&
-          item.quantity === after.cart.items[index].quantity,
-      );
-
-    return (
-      error instanceof ValidationError &&
-      sameItems &&
-      before.cart.promoCode === after.cart.promoCode &&
-      before.catalog.status === after.catalog.status &&
-      before.catalog.products.length === after.catalog.products.length &&
-      before.catalog.products.every(
-        (item, index) => item === after.catalog.products[index],
-      ) &&
-      events === beforeEvents
-    );
-  }
-
-  return false;
-}
-
-// Начальное состояние
-
-check(store instanceof EventTarget, "CartStore наследуется от EventTarget");
-
-check(store.snapshot.catalog.status === "idle", "Начальный статус idle");
+store.add("cable");
+store.add("cable");
+store.add("cable");
 
 check(
-  rejected(() => store.add("cable")),
-  "Добавление до загрузки запрещено",
-);
-
-// Загрузка каталога
-
-const products = [product, unavailable];
-
-store.setCatalog(products, [{ code: "SALE15" }, { code: "MINUS500" }]);
-
-check(
-  store.snapshot.catalog.status === "ready" && events === 1,
-  "Каталог загружен, отправлено одно событие",
+  store.totals.subtotal instanceof Money &&
+    store.totals.subtotal.kopecks === 8970,
+  "Три товара дают ровно 8970 копеек",
 );
 
 check(
-  store.snapshot.catalog.products[0] === product,
-  "Product передаётся по ссылке",
-);
-
-products.pop();
-store.snapshot.catalog.products.pop();
-
-check(store.snapshot.catalog.products.length === 2, "Массив каталога защищён");
-
-// Добавление товаров
-
-check(
-  changed(() => store.add("cable")) && quantity() === 1,
-  "Добавление отправляет одно событие",
-);
-
-check(
-  changed(() => store.add("cable")) &&
-    quantity() === 2 &&
-    store.snapshot.cart.items.length === 1,
-  "Повторное добавление увеличивает количество",
-);
-
-// Изменение количества
-
-check(
-  changed(() => store.setQuantity("cable", 4)) && quantity() === 4,
-  "Количество изменено, отправлено одно событие",
-);
-
-const beforeNoop = events;
-
-check(
-  store.setQuantity("cable", 4) === false && events === beforeNoop,
-  "Неизменившееся количество не отправляет событие",
-);
-
-// Некорректные значения
-
-for (const value of [0, -1, 1.5, ""]) {
-  check(
-    rejected(() => store.setQuantity("cable", value)),
-    `Некорректное количество: ${JSON.stringify(value)}`,
-  );
-}
-
-check(
-  rejected(() => store.setQuantity("cable", 11)),
-  "Превышение остатка отклоняется",
-);
-
-check(
-  rejected(() => store.add("unknown")),
-  "Неизвестный товар отклоняется",
-);
-
-// Защита snapshot
-
-const snapshot = store.snapshot;
-
-snapshot.cart.items[0].quantity = 1000;
-
-snapshot.cart.items.push({
-  productId: "invalid",
-});
-
-check(
-  quantity() === 4 && store.snapshot.cart.items.length === 1,
-  "Snapshot не раскрывает состояние",
-);
-
-// Защита данных события
-
-store.addEventListener(
-  "statechange",
-  (event) => {
-    event.detail.cart.items[0].quantity = 1000;
-  },
-  { once: true },
-);
-
-check(
-  changed(() => store.setQuantity("cable", 5)) && quantity() === 5,
-  "Изменение event.detail не влияет на состояние",
-);
-
-// Промокоды
-
-check(
-  changed(() => store.applyPromo("SALE15")) &&
-    store.snapshot.cart.promoCode === "SALE15",
-  "Промокод применён",
-);
-
-check(
-  rejected(() => store.applyPromo("UNKNOWN")) &&
-    store.snapshot.cart.promoCode === "SALE15",
-  "Неизвестный промокод не сбрасывает предыдущий",
+  store.totals.discount.kopecks === 0 && store.totals.payable.kopecks === 8970,
+  "Без промокода скидка отсутствует",
 );
 
 const beforePromo = events;
 
+store.applyPromo("SALE15");
+
 check(
-  store.applyPromo("SALE15") === false && events === beforePromo,
-  "Повторное применение не отправляет событие",
+  store.totals.discount.kopecks === 1346 &&
+    store.totals.payable.kopecks === 7624,
+  "CartStore рассчитывает процентную скидку",
 );
 
 check(
-  changed(() => store.applyPromo("MINUS500")) &&
-    store.snapshot.cart.promoCode === "MINUS500",
+  events === beforePromo + 1,
+  "Применение промокода отправляет одно событие",
+);
+
+// Неизвестный промокод
+
+const beforeUnknown = events;
+
+let rejected = false;
+
+try {
+  store.applyPromo("UNKNOWN");
+} catch (error) {
+  rejected = error instanceof ValidationError;
+}
+
+check(
+  rejected &&
+    store.snapshot.cart.promoCode === "SALE15" &&
+    store.totals.payable.kopecks === 7624 &&
+    events === beforeUnknown,
+  "Неизвестный промокод сохраняет действующий",
+);
+
+// Замена промокода
+
+store.applyPromo("MINUS500");
+
+check(
+  store.snapshot.cart.promoCode === "MINUS500" &&
+    store.totals.payable.kopecks === 0,
   "Новый промокод заменяет предыдущий",
 );
 
-// Удаление и очистка
+// Пересчёт при изменении количества
+
+store.setQuantity("cable", 4);
 
 check(
-  changed(() => store.remove("cable")) &&
-    store.snapshot.cart.items.length === 0,
-  "Позиция удалена, отправлено одно событие",
+  store.totals.subtotal.kopecks === 11960 &&
+    store.totals.discount.kopecks === 11960 &&
+    store.totals.payable.kopecks === 0,
+  "Скидка пересчитывается при изменении количества",
 );
 
+// Сброс промокода
+
+store.applyPromo(null);
+
 check(
-  changed(() => store.clear()) &&
-    store.snapshot.cart.items.length === 0 &&
-    store.snapshot.cart.promoCode === null,
-  "Очистка сбрасывает промокод",
+  store.snapshot.cart.promoCode === null &&
+    store.totals.discount.kopecks === 0 &&
+    store.totals.payable.kopecks === 11960,
+  "Сброс промокода восстанавливает полную стоимость",
 );
 
-const beforeClear = events;
+// Чтение totals не отправляет события
+
+const beforeRead = events;
+
+const totalsA = store.totals;
+const totalsB = store.totals;
 
 check(
-  store.clear() === false && events === beforeClear,
-  "Очистка пустой корзины не отправляет событие",
-);
-
-// structuredClone и Product
-
-const clonedProduct = structuredClone(product);
-
-check(
-  !(clonedProduct instanceof Product) &&
-    clonedProduct.priceKopecks === undefined,
-  "structuredClone теряет прототип и поля Product",
-);
-
-// JSON и Product
-
-const parsedProduct = JSON.parse(JSON.stringify(product));
-
-check(
-  !(parsedProduct instanceof Product) &&
-    parsedProduct.priceKopecks === undefined,
-  "JSON не сохраняет экземпляр Product",
-);
-
-// structuredClone и Money
-
-const money = Money.fromKopecks(2990);
-const clonedMoney = structuredClone(money);
-
-check(
-  !(clonedMoney instanceof Money) && clonedMoney.kopecks === undefined,
-  "structuredClone не сохраняет экземпляр Money",
-);
-
-// JSON и Money
-
-const parsedMoney = JSON.parse(JSON.stringify(money));
-
-check(
-  !(parsedMoney instanceof Money) && parsedMoney.kopecks === undefined,
-  "JSON не сохраняет экземпляр Money",
-);
-
-// Недоступный товар
-
-check(
-  rejected(() => store.add("monitor")),
-  "Товар с нулевым stock отклоняется",
+  events === beforeRead && totalsA.payable.equals(totalsB.payable),
+  "Чтение итогов не изменяет состояние",
 );
 
 // Итог
