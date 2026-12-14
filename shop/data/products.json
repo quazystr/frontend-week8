@@ -1,0 +1,38 @@
+[
+  {
+    "id": "cable",
+    "title": "USB-кабель",
+    "priceKopecks": 2990,
+    "stock": 10
+  },
+  {
+    "id": "mouse",
+    "title": "Беспроводная мышь",
+    "priceKopecks": 149000,
+    "stock": 8
+  },
+  {
+    "id": "keyboard",
+    "title": "Механическая клавиатура",
+    "priceKopecks": 349000,
+    "stock": 5
+  },
+  {
+    "id": "headphones",
+    "title": "Наушники",
+    "priceKopecks": 249000,
+    "stock": 7
+  },
+  {
+    "id": "monitor",
+    "title": "Монитор",
+    "priceKopecks": 1999000,
+    "stock": 0
+  },
+  {
+    "id": "mousepad",
+    "title": "Коврик для мыши",
+    "priceKopecks": 59000,
+    "stock": 15
+  }
+]
