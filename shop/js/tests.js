@@ -1,26 +1,27 @@
-import { Component } from "./components/Component.js";
-import { CatalogView } from "./components/CatalogView.js";
-import { CartView } from "./components/CartView.js";
-import { PromoForm } from "./components/PromoForm.js";
+import { fetchProducts } from "./api.js";
+import { readCart, writeCart, CART_KEY } from "./storage.js";
+import { debounce } from "./debounce.js";
+
+import { NetworkError, StorageError, ValidationError } from "./errors.js";
 
 import { Product } from "./models/Product.js";
 import { CartStore } from "./store/CartStore.js";
-
 import { promos } from "./discounts/promos.js";
 import { createDiscount } from "./discounts/createDiscount.js";
 
 let passed = 0;
 let total = 0;
 
-document.querySelector("h2").textContent = "6.4. Компоненты-классы";
+document.querySelector("h2").textContent =
+  "6.5. Загрузка каталога и сохранение";
 
-function check(message, fn) {
+async function check(message, fn) {
   total++;
 
   let success = false;
 
   try {
-    success = Boolean(fn());
+    success = Boolean(await fn());
   } catch (error) {
     console.error(message, error);
   }
@@ -32,368 +33,439 @@ function check(message, fn) {
   }
 }
 
-// Тестовый наследник Component
-
-class TestComponent extends Component {
-  mounts = 0;
-  destroys = 0;
-  events = 0;
-  signal = null;
-  abortedOnDestroy = false;
-
-  onMount(root, signal) {
-    this.mounts++;
-    this.signal = signal;
-
-    root.addEventListener("test", this.#handleEvent, { signal });
+async function throws(fn, ErrorType, validate = () => true) {
+  try {
+    await fn();
+  } catch (error) {
+    return error instanceof ErrorType && validate(error);
   }
 
-  onDestroy() {
-    this.destroys++;
-
-    this.abortedOnDestroy = this.signal.aborted;
-  }
-
-  #handleEvent = () => {
-    this.events++;
-  };
+  return false;
 }
 
-const root = document.createElement("div");
-const component = new TestComponent();
+function wait(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+const rawProduct = {
+  id: "cable",
+  title: "USB-кабель",
+  priceKopecks: 2990,
+  stock: 10,
+};
+
+const product = Product.fromJSON(rawProduct);
+const discounts = promos.map(createDiscount);
+
+// API
 
 // 1
 
-check(
-  "Конструктор не вызывает onMount",
-  () => component.mounts === 0 && component.signal === null,
-);
+await check("API возвращает экземпляры Product", async () => {
+  let requestedUrl;
+
+  const products = await fetchProducts(async (url) => {
+    requestedUrl = url;
+
+    return {
+      ok: true,
+      status: 200,
+      json: async () => [rawProduct],
+    };
+  });
+
+  return (
+    requestedUrl === "./data/products.json" &&
+    products.length === 1 &&
+    products[0] instanceof Product
+  );
+});
 
 // 2
 
-check(
-  "Первый mount создаёт подписки",
-  () => component.mount(root) === true && component.mounts === 1,
-);
+await check("Сетевая ошибка сохраняет cause", async () => {
+  const cause = new TypeError("Failed to fetch");
 
-const firstSignal = component.signal;
+  return throws(
+    () =>
+      fetchProducts(async () => {
+        throw cause;
+      }),
+    NetworkError,
+    (error) => error.status === null && error.cause === cause,
+  );
+});
 
 // 3
 
-check(
-  "Повторный mount ничего не делает",
-  () =>
-    component.mount(root) === false &&
-    component.mounts === 1 &&
-    component.signal === firstSignal,
+await check("HTTP 404 оборачивается в NetworkError", () =>
+  throws(
+    () =>
+      fetchProducts(async () => ({
+        ok: false,
+        status: 404,
+      })),
+    NetworkError,
+    (error) => error.status === 404 && error.cause instanceof Error,
+  ),
 );
 
 // 4
 
-check("Обработчик выполняется ровно один раз", () => {
-  root.dispatchEvent(new Event("test"));
-
-  return component.events === 1;
-});
+await check("Ошибка JSON каталога сохраняется в cause", () =>
+  throws(
+    () =>
+      fetchProducts(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError("Invalid JSON");
+        },
+      })),
+    NetworkError,
+    (error) => error.cause instanceof SyntaxError,
+  ),
+);
 
 // 5
 
-check(
-  "destroy отменяет сигнал до onDestroy",
-  () =>
-    component.destroy() === true &&
-    firstSignal.aborted &&
-    component.abortedOnDestroy &&
-    component.destroys === 1,
+await check("Некорректная структура каталога отклоняется", () =>
+  throws(
+    () =>
+      fetchProducts(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      })),
+    NetworkError,
+    (error) => error.cause instanceof TypeError,
+  ),
 );
+
+// Storage
+
+// Поддельное хранилище для тестов.
+// Реальный localStorage магазина не изменяется.
+
+const data = new Map();
+
+const memoryStorage = {
+  getItem(key) {
+    return data.get(key) ?? null;
+  },
+
+  setItem(key, value) {
+    data.set(key, value);
+  },
+};
+
+const savedCart = {
+  version: 1,
+
+  items: [
+    {
+      productId: "cable",
+      quantity: 3,
+    },
+  ],
+
+  promoCode: "SALE15",
+};
 
 // 6
 
-check("После destroy обработчик не вызывается", () => {
-  root.dispatchEvent(new Event("test"));
-
-  return component.events === 1;
-});
+await check(
+  "Отсутствующий ключ возвращает undefined",
+  () => readCart(memoryStorage) === undefined,
+);
 
 // 7
 
-check(
-  "Повторный destroy ничего не делает",
-  () => component.destroy() === false && component.destroys === 1,
-);
+await check("Корзина записывается и читается", () => {
+  writeCart(savedCart, memoryStorage);
+
+  const raw = readCart(memoryStorage);
+
+  return (
+    raw.version === 1 &&
+    raw.items[0].quantity === 3 &&
+    raw.promoCode === "SALE15"
+  );
+});
 
 // 8
 
-check(
-  "Повторный mount создаёт новый сигнал",
-  () =>
-    component.mount(root) === true &&
-    component.signal !== firstSignal &&
-    !component.signal.aborted,
-);
+await check("Испорченный JSON вызывает StorageError", () => {
+  data.set(CART_KEY, "broken json");
+
+  return throws(
+    () => readCart(memoryStorage),
+    StorageError,
+    (error) => error.key === CART_KEY && error.cause instanceof SyntaxError,
+  );
+});
 
 // 9
 
-check("После повторного mount подписка работает", () => {
-  root.dispatchEvent(new Event("test"));
+await check("Ошибка чтения сохраняет исходную причину", () => {
+  const cause = new Error("Access denied");
 
-  return component.events === 2;
+  return throws(
+    () =>
+      readCart({
+        getItem() {
+          throw cause;
+        },
+      }),
+    StorageError,
+    (error) => error.cause === cause,
+  );
 });
 
 // 10
 
-check("Некорректный root вызывает TypeError", () => {
-  try {
-    new Component().mount(null);
-  } catch (error) {
-    return error instanceof TypeError;
-  }
+await check("Ошибка записи вызывает StorageError", () => {
+  const cause = new Error("Quota exceeded");
 
-  return false;
+  return throws(
+    () =>
+      writeCart(savedCart, {
+        setItem() {
+          throw cause;
+        },
+      }),
+    StorageError,
+    (error) => error.key === CART_KEY && error.cause === cause,
+  );
 });
 
-component.destroy();
+// Debounce
 
-// Интеграционные тесты компонентов
+const calls = [];
 
-const store = new CartStore();
-
-const products = [
-  Product.fromJSON({
-    id: "cable",
-    title: "USB-кабель",
-    priceKopecks: 2990,
-    stock: 10,
-  }),
-
-  Product.fromJSON({
-    id: "monitor",
-    title: "Монитор",
-    priceKopecks: 1999000,
-    stock: 0,
-  }),
-];
-
-store.setCatalog(products, promos.map(createDiscount));
-
-const catalogRoot = document.createElement("div");
-const cartRoot = document.createElement("div");
-const promoRoot = document.createElement("div");
-
-const catalogView = new CatalogView(store);
-const cartView = new CartView(store);
-const promoForm = new PromoForm(store);
-
-catalogView.mount(catalogRoot);
-cartView.mount(cartRoot);
-promoForm.mount(promoRoot);
-
-function quantity() {
-  return (
-    store.snapshot.cart.items.find((item) => item.productId === "cable")
-      ?.quantity ?? 0
-  );
-}
-
-function addButton() {
-  return catalogRoot.querySelector('[data-product-id="cable"]');
-}
-
-function quantityInput() {
-  return cartRoot.querySelector('[data-role="quantity"]');
-}
-
-function clickCart(action) {
-  cartRoot.querySelector(`[data-action="${action}"]`).click();
-}
-
-function submitPromo(code) {
-  promoRoot.querySelector('[name="promo"]').value = code;
-
-  promoRoot.querySelector("form").dispatchEvent(
-    new Event("submit", {
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-}
+const delayed = debounce((value) => {
+  calls.push(value);
+}, 20);
 
 // 11
 
-check(
-  "Каталог отображает все товары",
-  () => catalogRoot.querySelectorAll('[data-action="add"]').length === 2,
-);
+await check("Debounce не выполняет функцию сразу", () => {
+  for (let i = 1; i <= 10; i++) {
+    delayed(i);
+  }
+
+  return calls.length === 0;
+});
 
 // 12
 
-check(
-  "Товар без остатка нельзя добавить",
-  () => catalogRoot.querySelector('[data-product-id="monitor"]').disabled,
-);
+await check("Десять вызовов объединяются в один", async () => {
+  await wait(80);
+
+  return calls.length === 1 && calls[0] === 10;
+});
 
 // 13
 
-check("Кнопка каталога добавляет товар", () => {
-  addButton().click();
+await check("Flush выполняет последний ожидающий вызов", () => {
+  delayed(11);
+  delayed(12);
 
-  return quantity() === 1;
+  return delayed.flush() === true && calls.length === 2 && calls[1] === 12;
 });
 
 // 14
 
-check("Повторный mount не дублирует добавление", () => {
-  catalogView.mount(catalogRoot);
+await check("После flush таймер не вызывает функцию повторно", async () => {
+  await wait(80);
 
-  addButton().click();
-
-  return quantity() === 2;
+  return calls.length === 2;
 });
 
 // 15
 
-check("CartView реагирует на statechange", () => quantityInput().value === "2");
+await check(
+  "Flush без ожидающего вызова возвращает false",
+  () => delayed.flush() === false && calls.length === 2,
+);
+
+// Состояния каталога
+
+const store = new CartStore();
+
+let events = 0;
+
+store.addEventListener("statechange", () => {
+  events++;
+});
 
 // 16
 
-check("Кнопка плюс увеличивает количество", () => {
-  clickCart("plus");
-
-  return quantity() === 3 && quantityInput().value === "3";
-});
+await check(
+  "Начало загрузки меняет idle на loading",
+  () =>
+    store.snapshot.catalog.status === "idle" &&
+    store.setLoading() === true &&
+    store.snapshot.catalog.status === "loading" &&
+    events === 1,
+);
 
 // 17
 
-check("Кнопка минус уменьшает количество", () => {
-  clickCart("minus");
-
-  return quantity() === 2;
-});
+await check(
+  "Ошибка загрузки меняет статус на error",
+  () =>
+    store.setCatalogError("Ошибка сети") === true &&
+    store.snapshot.catalog.status === "error" &&
+    store.snapshot.catalog.error === "Ошибка сети" &&
+    events === 2,
+);
 
 // 18
 
-check("Некорректное количество отклоняется", () => {
-  const input = quantityInput();
-
-  input.value = "0";
-
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-
-  return (
-    quantity() === 2 &&
-    cartRoot.querySelector('[data-role="quantity-error"]').textContent !== ""
-  );
-});
+await check(
+  "Повторная загрузка очищает ошибку",
+  () =>
+    store.setLoading() === true &&
+    store.snapshot.catalog.status === "loading" &&
+    store.snapshot.catalog.error === null &&
+    events === 3,
+);
 
 // 19
 
-check("PromoForm применяет промокод", () => {
-  submitPromo("SALE15");
-
-  return (
-    store.snapshot.cart.promoCode === "SALE15" &&
-    store.totals.payable.kopecks === 5083 &&
-    cartRoot
-      .querySelector('[data-role="payable"]')
-      .textContent.includes(store.totals.payable.format())
-  );
-});
+await check("Восстановление до ready запрещено", () =>
+  throws(() => store.restore(savedCart), ValidationError),
+);
 
 // 20
 
-check("Ошибка промокода не сбрасывает скидку", () => {
-  submitPromo("UNKNOWN");
+await check("Успешная загрузка переводит каталог в ready", () => {
+  store.setCatalog([product], discounts);
 
   return (
-    store.snapshot.cart.promoCode === "SALE15" &&
-    promoRoot.querySelector('[data-role="error"]').textContent !== ""
+    store.snapshot.catalog.status === "ready" &&
+    store.snapshot.catalog.error === null &&
+    events === 4
   );
 });
 
+// Восстановление корзины
+
 // 21
 
-check("CatalogView не перерисовывается после destroy", () => {
-  catalogView.destroy();
+await check("Корзина и промокод восстанавливаются", () => {
+  const problems = store.restore(savedCart);
 
-  const previous = catalogRoot.firstElementChild;
-
-  store.setQuantity("cable", 3);
-
-  return catalogRoot.firstElementChild === previous;
+  return (
+    problems.length === 0 &&
+    store.snapshot.cart.items[0].quantity === 3 &&
+    store.snapshot.cart.promoCode === "SALE15" &&
+    store.totals.subtotal.kopecks === 8970 &&
+    store.totals.payable.kopecks === 7624
+  );
 });
 
 // 22
 
-check("Отключённый CatalogView не обрабатывает click", () => {
-  addButton().click();
+await check("Исчезнувшие товары и остатки проверяются", () => {
+  const problems = store.restore({
+    version: 1,
 
-  return quantity() === 3;
+    items: [
+      {
+        productId: "missing",
+        quantity: 1,
+      },
+      {
+        productId: "cable",
+        quantity: 20,
+      },
+    ],
+
+    promoCode: null,
+  });
+
+  return (
+    problems.length === 2 &&
+    store.snapshot.cart.items.length === 1 &&
+    store.snapshot.cart.items[0].quantity === 10
+  );
 });
 
 // 23
 
-check("CartView не перерисовывается после destroy", () => {
-  cartView.destroy();
+await check("Неизвестная версия отклоняется", () => {
+  const problems = store.restore({
+    version: 999,
+    items: [],
+    promoCode: null,
+  });
 
-  store.setQuantity("cable", 4);
-
-  return quantityInput().value === "3" && quantity() === 4;
+  return problems.length > 0 && store.snapshot.cart.items.length === 0;
 });
 
 // 24
 
-check("PromoForm не обновляется после destroy", () => {
-  promoForm.destroy();
+await check("Другие промокоды тоже восстанавливаются", () => {
+  const problems = store.restore({
+    ...savedCart,
+    promoCode: "FROM3000",
+  });
 
-  store.applyPromo("MINUS500");
-
-  return promoRoot
-    .querySelector('[data-role="active-promo"]')
-    .textContent.includes("SALE15");
+  return problems.length === 0 && store.snapshot.cart.promoCode === "FROM3000";
 });
 
 // 25
 
-check("Компоненты работают после повторного mount", () => {
-  catalogView.mount(catalogRoot);
-  cartView.mount(cartRoot);
-  promoForm.mount(promoRoot);
+await check("Сохраняются только необходимые данные", () => {
+  const raw = store.getSavedCart();
 
-  addButton().click();
+  raw.items[0].quantity = 1000;
 
   return (
-    quantity() === 5 &&
-    quantityInput().value === "5" &&
-    promoRoot
-      .querySelector('[data-role="active-promo"]')
-      .textContent.includes("MINUS500")
+    raw.version === 1 &&
+    raw.items[0].priceKopecks === undefined &&
+    raw.items[0].stock === undefined &&
+    store.snapshot.cart.items[0].quantity === 3
   );
 });
 
 // 26
 
-check("Кнопка удаления удаляет позицию", () => {
-  clickCart("remove");
+await check("Сохранение и восстановление работают вместе", () => {
+  store.restore(savedCart);
+
+  const save = debounce((raw) => {
+    writeCart(raw, memoryStorage);
+  }, 300);
+
+  save(store.getSavedCart());
+  save.flush();
+
+  const newStore = new CartStore();
+
+  newStore.setCatalog(
+    [
+      Product.fromJSON({
+        ...rawProduct,
+        priceKopecks: 3990,
+      }),
+    ],
+    discounts,
+  );
+
+  const problems = newStore.restore(readCart(memoryStorage));
 
   return (
-    store.snapshot.cart.items.length === 0 &&
-    cartRoot.textContent.includes("Корзина пуста")
+    problems.length === 0 &&
+    newStore.snapshot.cart.items[0].quantity === 3 &&
+    newStore.snapshot.cart.promoCode === "SALE15" &&
+    newStore.totals.subtotal.kopecks === 11970
   );
 });
-
-// 27
-
-check("Кнопка сброса удаляет промокод", () => {
-  promoRoot.querySelector('[data-action="reset"]').click();
-
-  return store.snapshot.cart.promoCode === null;
-});
-
-// Очистка подписок
-
-catalogView.destroy();
-cartView.destroy();
-promoForm.destroy();
 
 // Итог
 

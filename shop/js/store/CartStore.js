@@ -49,11 +49,9 @@ export class CartStore extends EventTarget {
       ? discount.apply(subtotal)
       : Money.fromKopecks(subtotal.kopecks);
 
-    const saving = subtotal.subtract(payable);
-
     return {
       subtotal,
-      discount: saving,
+      discount: subtotal.subtract(payable),
       payable,
     };
   }
@@ -92,6 +90,39 @@ export class CartStore extends EventTarget {
     }
 
     return changed;
+  }
+
+  setLoading() {
+    if (this.#state.catalog.status === "loading") {
+      return false;
+    }
+
+    this.#state.catalog.status = "loading";
+    this.#state.catalog.error = null;
+
+    this.#notify();
+
+    return true;
+  }
+
+  setCatalogError(message) {
+    if (typeof message !== "string" || message.trim() === "") {
+      throw new ValidationError("Некорректное сообщение об ошибке", "catalog");
+    }
+
+    if (
+      this.#state.catalog.status === "error" &&
+      this.#state.catalog.error === message
+    ) {
+      return false;
+    }
+
+    this.#state.catalog.status = "error";
+    this.#state.catalog.error = message;
+
+    this.#notify();
+
+    return true;
   }
 
   setCatalog(products, discounts = []) {
@@ -154,6 +185,30 @@ export class CartStore extends EventTarget {
     this.#notify();
 
     return [...problems, ...restored.problems];
+  }
+
+  restore(raw) {
+    this.#requireReady();
+
+    const catalogMap = new Map(
+      this.#state.catalog.products.map((product) => [product.id, product]),
+    );
+
+    const { cart, problems } = Cart.fromJSON(
+      raw,
+      catalogMap,
+      this.#discounts.keys(),
+    );
+
+    this.#state.cart = cart;
+
+    this.#notify();
+
+    return problems;
+  }
+
+  getSavedCart() {
+    return this.#state.cart.toJSON();
   }
 
   add(productId) {
