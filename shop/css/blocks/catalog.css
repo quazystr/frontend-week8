@@ -1,0 +1,47 @@
+#catalog ul {
+  display: grid;
+
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+
+  gap: 16px;
+}
+
+#catalog li {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  padding: 20px;
+
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+#catalog li h3 {
+  overflow-wrap: anywhere;
+}
+
+#catalog li p:first-of-type {
+  font-size: 22px;
+  font-weight: 700;
+
+  font-variant-numeric: tabular-nums;
+}
+
+#catalog li p:nth-of-type(2) {
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+#catalog li button {
+  width: 100%;
+  margin-top: auto;
+}
+
+#catalog > p:not(:empty) {
+  margin-top: 16px;
+}
+
+#retry {
+  width: 100%;
+}

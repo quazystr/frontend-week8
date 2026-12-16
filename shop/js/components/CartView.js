@@ -1,6 +1,8 @@
 import { Component } from "./Component.js";
 import { Money } from "../models/Money.js";
 
+let nextErrorId = 0;
+
 function element(tag, text = "") {
   const node = document.createElement(tag);
 
@@ -22,6 +24,7 @@ function createButton(text, action, label) {
 export class CartView extends Component {
   #store;
   #root = null;
+  #rows = new Map();
 
   constructor(store) {
     super();
@@ -32,9 +35,33 @@ export class CartView extends Component {
   onMount(root, signal) {
     this.#root = root;
 
+    root.innerHTML = `
+      <h2 tabindex="-1">Корзина</h2>
+
+      <p data-role="message"></p>
+
+      <ul data-role="items"></ul>
+
+      <button type="button" data-action="clear">
+        Очистить корзину
+      </button>
+
+      <p data-role="cart-error" role="alert"></p>
+
+      <div data-role="totals">
+        <p data-role="subtotal"></p>
+        <p data-role="discount"></p>
+        <p data-role="payable"></p>
+      </div>
+
+      <p role="status" aria-atomic="true"></p>
+    `;
+
     root.addEventListener("click", this.#handleClick, { signal });
 
     root.addEventListener("change", this.#handleChange, { signal });
+
+    root.addEventListener("keydown", this.#handleKeydown, { signal });
 
     this.#store.addEventListener("statechange", this.render, { signal });
 
@@ -42,87 +69,241 @@ export class CartView extends Component {
   }
 
   onDestroy() {
+    this.#rows.clear();
     this.#root = null;
   }
+
+  #find(role) {
+    return this.#root.querySelector(`[data-role="${role}"]`);
+  }
+
+  announce = () => {
+    if (!this.#root) {
+      return;
+    }
+
+    const totals = this.#store.totals;
+
+    const code = this.#store.snapshot.cart.promoCode ?? "нет";
+
+    this.#root.querySelector('[role="status"]').textContent =
+      `Сумма позиций: ${totals.subtotal.format()}. ` +
+      `Скидка: ${totals.discount.format()}. ` +
+      `К оплате: ${totals.payable.format()}. ` +
+      `Промокод: ${code}.`;
+  };
 
   #run(action, errorOutput) {
     errorOutput.textContent = "";
 
     try {
-      action();
+      const changed = action();
+
+      if (changed) {
+        this.announce();
+      }
+
+      return changed;
     } catch (error) {
       errorOutput.textContent = error.message;
+
+      return false;
     }
   }
 
   #handleClick = (event) => {
     const button = event.target.closest("button[data-action]");
 
-    if (!button) {
+    if (!button || button.getAttribute("aria-disabled") === "true") {
       return;
     }
 
     const action = button.dataset.action;
 
     if (action === "clear") {
-      const errorOutput = this.#root.querySelector('[data-role="cart-error"]');
+      const changed = this.#run(
+        () => this.#store.clear(),
+        this.#find("cart-error"),
+      );
 
-      this.#run(() => this.#store.clear(), errorOutput);
+      if (changed) {
+        this.#root.querySelector("h2").focus();
+      }
 
       return;
     }
 
-    const row = button.closest("[data-product-id]");
+    const rowNode = button.closest("[data-product-id]");
 
-    if (!row) {
+    if (!rowNode) {
       return;
     }
 
-    const productId = row.dataset.productId;
+    const productId = rowNode.dataset.productId;
+    const row = this.#rows.get(productId);
 
-    const item = this.#store.snapshot.cart.items.find(
+    const items = this.#store.snapshot.cart.items;
+
+    const index = items.findIndex((item) => item.productId === productId);
+
+    if (!row || index === -1) {
+      return;
+    }
+
+    const item = items[index];
+
+    if (action === "plus") {
+      this.#run(
+        () => this.#store.setQuantity(productId, item.quantity + 1),
+        row.error,
+      );
+    }
+
+    if (action === "minus") {
+      this.#run(
+        () => this.#store.setQuantity(productId, item.quantity - 1),
+        row.error,
+      );
+    }
+
+    if (action === "remove") {
+      const nextId = items[index + 1]?.productId;
+
+      const changed = this.#run(() => this.#store.remove(productId), row.error);
+
+      if (changed) {
+        const nextRow = this.#rows.get(nextId);
+
+        const target = nextRow?.input ?? this.#root.querySelector("h2");
+
+        target.focus();
+      }
+    }
+  };
+
+  #commitQuantity(input) {
+    const node = input.closest("[data-product-id]");
+    const productId = node.dataset.productId;
+
+    const row = this.#rows.get(productId);
+
+    const previous = this.#store.snapshot.cart.items.find(
       (item) => item.productId === productId,
     );
 
-    if (!item) {
+    if (!row || !previous) {
       return;
     }
 
-    const errorOutput = row.querySelector('[data-role="quantity-error"]');
+    const changed = this.#run(
+      () => this.#store.setQuantity(productId, Number(input.value)),
+      row.error,
+    );
 
-    this.#run(() => {
-      if (action === "plus") {
-        this.#store.setQuantity(productId, item.quantity + 1);
-      }
-
-      if (action === "minus") {
-        this.#store.setQuantity(productId, item.quantity - 1);
-      }
-
-      if (action === "remove") {
-        this.#store.remove(productId);
-      }
-    }, errorOutput);
-  };
+    if (!changed) {
+      input.value = String(previous.quantity);
+    }
+  }
 
   #handleChange = (event) => {
-    const input = event.target;
+    if (event.target.matches('[data-role="quantity"]')) {
+      this.#commitQuantity(event.target);
+    }
+  };
 
-    if (!input.matches('[data-role="quantity"]')) {
-      return;
+  #handleKeydown = (event) => {
+    if (
+      event.key === "Enter" &&
+      event.target.matches('[data-role="quantity"]')
+    ) {
+      event.preventDefault();
+
+      this.#commitQuantity(event.target);
+    }
+  };
+
+  #createRow(product) {
+    const node = element("li");
+    node.dataset.productId = product.id;
+
+    const title = element("h3");
+
+    const cost = element("p");
+
+    const label = element("label");
+    const labelText = document.createTextNode("");
+
+    const input = document.createElement("input");
+
+    input.type = "number";
+    input.min = "1";
+    input.step = "1";
+    input.dataset.role = "quantity";
+
+    const error = element("p");
+
+    error.id = `quantity-error-${++nextErrorId}`;
+    error.dataset.role = "quantity-error";
+    error.setAttribute("role", "alert");
+
+    input.setAttribute("aria-describedby", error.id);
+
+    label.append(labelText, input);
+
+    const minus = createButton("−", "minus", "");
+    const plus = createButton("+", "plus", "");
+    const remove = createButton("Удалить", "remove", "");
+
+    node.append(title, cost, label, minus, plus, remove, error);
+
+    return {
+      node,
+      title,
+      cost,
+      labelText,
+      input,
+      minus,
+      plus,
+      remove,
+      error,
+    };
+  }
+
+  #updateRow(row, item, product) {
+    const max = Math.min(product.stock, 99);
+
+    row.title.textContent = product.title;
+
+    row.labelText.textContent = `Количество: ${product.title} `;
+
+    row.input.max = String(max);
+
+    if (row.input.value !== String(item.quantity)) {
+      row.input.value = String(item.quantity);
     }
 
-    const row = input.closest("[data-product-id]");
-
-    const productId = row.dataset.productId;
-
-    const errorOutput = row.querySelector('[data-role="quantity-error"]');
-
-    this.#run(
-      () => this.#store.setQuantity(productId, Number(input.value)),
-      errorOutput,
+    const price = Money.fromKopecks(product.priceKopecks).multiply(
+      item.quantity,
     );
-  };
+
+    row.cost.textContent = price.format();
+
+    row.minus.setAttribute(
+      "aria-label",
+      `Уменьшить количество ${product.title}`,
+    );
+
+    row.plus.setAttribute(
+      "aria-label",
+      `Увеличить количество ${product.title}`,
+    );
+
+    row.remove.setAttribute("aria-label", `Удалить ${product.title}`);
+
+    row.minus.setAttribute("aria-disabled", String(item.quantity <= 1));
+
+    row.plus.setAttribute("aria-disabled", String(item.quantity >= max));
+  }
 
   render = () => {
     if (!this.#root) {
@@ -131,27 +312,47 @@ export class CartView extends Component {
 
     const { catalog, cart } = this.#store.snapshot;
 
-    this.#root.replaceChildren();
+    const list = this.#find("items");
+    const message = this.#find("message");
+    const totalsOutput = this.#find("totals");
 
-    const heading = element("h2", "Корзина");
+    const clear = this.#root.querySelector('[data-action="clear"]');
 
-    heading.tabIndex = -1;
+    const ready = catalog.status === "ready";
 
-    this.#root.append(heading);
+    list.hidden = !ready;
+    totalsOutput.hidden = !ready;
+    clear.hidden = !ready;
 
-    if (catalog.status !== "ready") {
-      this.#root.append(element("p", "Загрузка каталога..."));
+    if (!ready) {
+      message.hidden = false;
+
+      message.textContent =
+        catalog.status === "error"
+          ? "Каталог не загружен. Повторите попытку."
+          : "Загрузка каталога...";
 
       return;
     }
 
-    if (cart.items.length === 0) {
-      this.#root.append(element("p", "Корзина пуста"));
+    message.hidden = cart.items.length !== 0;
+    message.textContent = "Корзина пуста";
+
+    const activeIds = new Set(cart.items.map((item) => item.productId));
+
+    // Удаляем только исчезнувшие позиции.
+
+    for (const [id, row] of this.#rows) {
+      if (!activeIds.has(id)) {
+        row.node.remove();
+
+        this.#rows.delete(id);
+      }
     }
 
-    const list = document.createElement("ul");
+    // Создаём новые строки или обновляем существующие.
 
-    for (const item of cart.items) {
+    for (const [index, item] of cart.items.entries()) {
       const product = catalog.products.find(
         (product) => product.id === item.productId,
       );
@@ -160,83 +361,30 @@ export class CartView extends Component {
         continue;
       }
 
-      const row = document.createElement("li");
+      let row = this.#rows.get(product.id);
 
-      row.dataset.productId = product.id;
+      if (!row) {
+        row = this.#createRow(product);
 
-      const title = element("h3", product.title);
+        this.#rows.set(product.id, row);
+      }
 
-      const price = Money.fromKopecks(product.priceKopecks).multiply(
-        item.quantity,
-      );
+      this.#updateRow(row, item, product);
 
-      const cost = element("p", price.format());
-
-      const label = element("label", `Количество: ${product.title} `);
-
-      const input = document.createElement("input");
-
-      input.type = "number";
-      input.min = "1";
-      input.max = String(Math.min(product.stock, 99));
-      input.step = "1";
-      input.value = String(item.quantity);
-
-      input.dataset.role = "quantity";
-
-      label.append(input);
-
-      const minus = createButton(
-        "−",
-        "minus",
-        `Уменьшить количество ${product.title}`,
-      );
-
-      const plus = createButton(
-        "+",
-        "plus",
-        `Увеличить количество ${product.title}`,
-      );
-
-      const remove = createButton(
-        "Удалить",
-        "remove",
-        `Удалить ${product.title}`,
-      );
-
-      minus.disabled = item.quantity <= 1;
-
-      plus.disabled = item.quantity >= Math.min(product.stock, 99);
-
-      const errorOutput = element("p");
-
-      errorOutput.dataset.role = "quantity-error";
-      errorOutput.setAttribute("role", "alert");
-
-      row.append(title, cost, label, minus, plus, remove, errorOutput);
-
-      list.append(row);
+      if (list.children[index] !== row.node) {
+        list.insertBefore(row.node, list.children[index] ?? null);
+      }
     }
-
-    const clear = createButton("Очистить корзину", "clear", "Очистить корзину");
 
     clear.disabled = cart.items.length === 0 && cart.promoCode === null;
 
-    const errorOutput = element("p");
-
-    errorOutput.dataset.role = "cart-error";
-    errorOutput.setAttribute("role", "alert");
-
     const totals = this.#store.totals;
 
-    const subtotal = element("p", `Сумма позиций: ${totals.subtotal.format()}`);
+    this.#find("subtotal").textContent =
+      `Сумма позиций: ${totals.subtotal.format()}`;
 
-    const discount = element("p", `Скидка: ${totals.discount.format()}`);
+    this.#find("discount").textContent = `Скидка: ${totals.discount.format()}`;
 
-    const payable = element("p", `К оплате: ${totals.payable.format()}`);
-
-    payable.dataset.role = "payable";
-
-    this.#root.append(list, clear, errorOutput, subtotal, discount, payable);
+    this.#find("payable").textContent = `К оплате: ${totals.payable.format()}`;
   };
 }

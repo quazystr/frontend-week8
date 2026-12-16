@@ -3,12 +3,14 @@ import { Money } from "../models/Money.js";
 
 export class CatalogView extends Component {
   #store;
+  #onAction;
   #root = null;
 
-  constructor(store) {
+  constructor(store, onAction = () => {}) {
     super();
 
     this.#store = store;
+    this.#onAction = onAction;
   }
 
   onMount(root, signal) {
@@ -28,7 +30,7 @@ export class CatalogView extends Component {
   #handleClick = (event) => {
     const button = event.target.closest('[data-action="add"]');
 
-    if (!button) {
+    if (!button || button.getAttribute("aria-disabled") === "true") {
       return;
     }
 
@@ -37,7 +39,11 @@ export class CatalogView extends Component {
     errorOutput.textContent = "";
 
     try {
-      this.#store.add(button.dataset.productId);
+      const changed = this.#store.add(button.dataset.productId);
+
+      if (changed) {
+        this.#onAction();
+      }
     } catch (error) {
       errorOutput.textContent = error.message;
     }
@@ -49,6 +55,12 @@ export class CatalogView extends Component {
     }
 
     const { catalog, cart } = this.#store.snapshot;
+
+    const focused = document.activeElement;
+
+    const focusedId = this.#root.contains(focused)
+      ? focused.dataset.productId
+      : undefined;
 
     this.#root.replaceChildren();
 
@@ -70,6 +82,8 @@ export class CatalogView extends Component {
 
     const list = document.createElement("ul");
 
+    let focusTarget = null;
+
     for (const product of catalog.products) {
       const item = document.createElement("li");
 
@@ -85,7 +99,12 @@ export class CatalogView extends Component {
 
       price.textContent = Money.fromKopecks(product.priceKopecks).format();
 
-      stock.textContent = `Остаток: ${product.stock}`;
+      const availableStock = product.stock - quantity;
+
+      stock.textContent =
+        availableStock === 0
+          ? "Нет доступных товаров"
+          : `Доступно: ${availableStock} шт.`;
 
       button.type = "button";
       button.textContent = "Добавить в корзину";
@@ -93,9 +112,18 @@ export class CatalogView extends Component {
       button.dataset.action = "add";
       button.dataset.productId = product.id;
 
-      button.disabled = quantity >= Math.min(product.stock, 99);
+      button.disabled = product.stock === 0;
+
+      button.setAttribute(
+        "aria-disabled",
+        String(quantity >= Math.min(product.stock, 99)),
+      );
 
       button.setAttribute("aria-label", `Добавить ${product.title} в корзину`);
+
+      if (focusedId === product.id && !button.disabled) {
+        focusTarget = button;
+      }
 
       item.append(title, price, stock, button);
 
@@ -108,5 +136,7 @@ export class CatalogView extends Component {
     errorOutput.setAttribute("role", "alert");
 
     this.#root.append(list, errorOutput);
+
+    focusTarget?.focus();
   };
 }

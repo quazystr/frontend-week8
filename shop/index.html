@@ -3,31 +3,47 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
     <title>Корзина магазина</title>
+
+    <link rel="stylesheet" href="./css/main.css" />
   </head>
+
   <body>
-    <header>
-      <h1>Корзина магазина</h1>
+    <header class="shop-header">
+      <div class="shop-header__inner">
+        <h1>Корзина магазина</h1>
+
+        <p class="shop-header__description">
+          Каталог электроники и аксессуаров
+        </p>
+      </div>
     </header>
 
-    <main>
-      <section id="catalog"></section>
+    <main class="shop-layout">
+      <div class="shop-layout__catalog">
+        <section id="catalog"></section>
 
-      <button id="retry" type="button" hidden>Повторить</button>
+        <button id="retry" type="button" hidden>Повторить</button>
+      </div>
 
-      <section id="cart"></section>
+      <div class="shop-layout__sidebar">
+        <section id="cart"></section>
 
-      <section id="promo"></section>
+        <section id="promo"></section>
+      </div>
 
-      <p id="error" role="alert"></p>
+      <div class="shop-messages">
+        <p id="error" role="alert"></p>
 
-      <p id="storage-error" role="alert"></p>
+        <p id="storage-error" role="alert"></p>
 
-      <section id="restore-problems" hidden>
-        <h2>Проблемы восстановления корзины</h2>
+        <section id="restore-problems" hidden>
+          <h2>Проблемы восстановления корзины</h2>
 
-        <ul id="problems"></ul>
-      </section>
+          <ul id="problems"></ul>
+        </section>
+      </div>
     </main>
 
     <script type="module" src="./js/main.js"></script>

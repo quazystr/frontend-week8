@@ -1,0 +1,64 @@
+#promo > p {
+  margin-bottom: 8px;
+
+  color: var(--color-muted);
+  font-size: 14px;
+}
+
+#promo form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+
+  gap: 12px;
+  margin-top: 20px;
+}
+
+#promo label {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#promo input {
+  width: 100%;
+}
+
+#promo [data-action="reset"] {
+  color: var(--color-text);
+  background: var(--color-background);
+
+  border-color: var(--color-border);
+}
+
+#promo [data-action="reset"]:hover:not(:disabled) {
+  background: #e2e8f0;
+}
+
+#promo [data-action="reset"]:disabled {
+  color: var(--color-muted);
+  opacity: 0.6;
+}
+
+#promo [data-role="error"] {
+  grid-column: 1 / -1;
+}
+
+#promo [data-role="error"]:empty {
+  margin: 0;
+}
+
+#promo [data-role="active-promo"] {
+  margin-top: 12px;
+  margin-bottom: 0;
+  padding: 12px;
+
+  color: var(--color-success);
+  background: #f0fdf4;
+
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

@@ -15,9 +15,11 @@ import { NetworkError, StorageError } from "./errors.js";
 
 const store = new CartStore();
 
-const catalogView = new CatalogView(store);
 const cartView = new CartView(store);
-const promoForm = new PromoForm(store);
+
+const catalogView = new CatalogView(store, cartView.announce);
+
+const promoForm = new PromoForm(store, cartView.announce);
 
 const retryButton = document.getElementById("retry");
 const errorOutput = document.getElementById("error");
@@ -145,8 +147,6 @@ async function init() {
     return;
   }
 
-  // Каталог уже находится в состоянии ready.
-
   try {
     const raw = readCart();
 
@@ -160,8 +160,6 @@ async function init() {
   } catch (error) {
     handleStorageError(error);
   }
-
-  // Только после восстановления разрешаем сохранение.
 
   lastSavedState = store.getSavedCart();
 

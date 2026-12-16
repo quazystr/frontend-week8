@@ -2,12 +2,14 @@ import { Component } from "./Component.js";
 
 export class PromoForm extends Component {
   #store;
+  #onAction;
   #root = null;
 
-  constructor(store) {
+  constructor(store, onAction = () => {}) {
     super();
 
     this.#store = store;
+    this.#onAction = onAction;
   }
 
   onMount(root, signal) {
@@ -59,7 +61,11 @@ export class PromoForm extends Component {
     errorOutput.textContent = "";
 
     try {
-      action();
+      const changed = action();
+
+      if (changed) {
+        this.#onAction();
+      }
     } catch (error) {
       errorOutput.textContent = error.message;
     }
@@ -81,9 +87,14 @@ export class PromoForm extends Component {
     }
 
     this.#run(() => {
-      this.#store.applyPromo(null);
+      const changed = this.#store.applyPromo(null);
 
-      this.#root.querySelector('[name="promo"]').value = "";
+      const input = this.#root.querySelector('[name="promo"]');
+
+      input.value = "";
+      input.focus();
+
+      return changed;
     });
   };
 

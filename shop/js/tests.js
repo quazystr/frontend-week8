@@ -1,27 +1,26 @@
-import { fetchProducts } from "./api.js";
-import { readCart, writeCart, CART_KEY } from "./storage.js";
-import { debounce } from "./debounce.js";
-
-import { NetworkError, StorageError, ValidationError } from "./errors.js";
-
 import { Product } from "./models/Product.js";
 import { CartStore } from "./store/CartStore.js";
+
+import { CatalogView } from "./components/CatalogView.js";
+import { CartView } from "./components/CartView.js";
+import { PromoForm } from "./components/PromoForm.js";
+
 import { promos } from "./discounts/promos.js";
 import { createDiscount } from "./discounts/createDiscount.js";
 
 let passed = 0;
 let total = 0;
+let events = 0;
 
-document.querySelector("h2").textContent =
-  "6.5. Загрузка каталога и сохранение";
+document.querySelector("h2").textContent = "6.6. Доступность и состояния";
 
-async function check(message, fn) {
+function check(message, fn) {
   total++;
 
   let success = false;
 
   try {
-    success = Boolean(await fn());
+    success = Boolean(fn());
   } catch (error) {
     console.error(message, error);
   }
@@ -33,439 +32,431 @@ async function check(message, fn) {
   }
 }
 
-async function throws(fn, ErrorType, validate = () => true) {
-  try {
-    await fn();
-  } catch (error) {
-    return error instanceof ErrorType && validate(error);
-  }
-
-  return false;
-}
-
-function wait(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
-const rawProduct = {
-  id: "cable",
-  title: "USB-кабель",
-  priceKopecks: 2990,
-  stock: 10,
-};
-
-const product = Product.fromJSON(rawProduct);
-const discounts = promos.map(createDiscount);
-
-// API
-
-// 1
-
-await check("API возвращает экземпляры Product", async () => {
-  let requestedUrl;
-
-  const products = await fetchProducts(async (url) => {
-    requestedUrl = url;
-
-    return {
-      ok: true,
-      status: 200,
-      json: async () => [rawProduct],
-    };
-  });
-
-  return (
-    requestedUrl === "./data/products.json" &&
-    products.length === 1 &&
-    products[0] instanceof Product
-  );
-});
-
-// 2
-
-await check("Сетевая ошибка сохраняет cause", async () => {
-  const cause = new TypeError("Failed to fetch");
-
-  return throws(
-    () =>
-      fetchProducts(async () => {
-        throw cause;
-      }),
-    NetworkError,
-    (error) => error.status === null && error.cause === cause,
-  );
-});
-
-// 3
-
-await check("HTTP 404 оборачивается в NetworkError", () =>
-  throws(
-    () =>
-      fetchProducts(async () => ({
-        ok: false,
-        status: 404,
-      })),
-    NetworkError,
-    (error) => error.status === 404 && error.cause instanceof Error,
-  ),
-);
-
-// 4
-
-await check("Ошибка JSON каталога сохраняется в cause", () =>
-  throws(
-    () =>
-      fetchProducts(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => {
-          throw new SyntaxError("Invalid JSON");
-        },
-      })),
-    NetworkError,
-    (error) => error.cause instanceof SyntaxError,
-  ),
-);
-
-// 5
-
-await check("Некорректная структура каталога отклоняется", () =>
-  throws(
-    () =>
-      fetchProducts(async () => ({
-        ok: true,
-        status: 200,
-        json: async () => ({}),
-      })),
-    NetworkError,
-    (error) => error.cause instanceof TypeError,
-  ),
-);
-
-// Storage
-
-// Поддельное хранилище для тестов.
-// Реальный localStorage магазина не изменяется.
-
-const data = new Map();
-
-const memoryStorage = {
-  getItem(key) {
-    return data.get(key) ?? null;
-  },
-
-  setItem(key, value) {
-    data.set(key, value);
-  },
-};
-
-const savedCart = {
-  version: 1,
-
-  items: [
-    {
-      productId: "cable",
-      quantity: 3,
-    },
-  ],
-
-  promoCode: "SALE15",
-};
-
-// 6
-
-await check(
-  "Отсутствующий ключ возвращает undefined",
-  () => readCart(memoryStorage) === undefined,
-);
-
-// 7
-
-await check("Корзина записывается и читается", () => {
-  writeCart(savedCart, memoryStorage);
-
-  const raw = readCart(memoryStorage);
-
-  return (
-    raw.version === 1 &&
-    raw.items[0].quantity === 3 &&
-    raw.promoCode === "SALE15"
-  );
-});
-
-// 8
-
-await check("Испорченный JSON вызывает StorageError", () => {
-  data.set(CART_KEY, "broken json");
-
-  return throws(
-    () => readCart(memoryStorage),
-    StorageError,
-    (error) => error.key === CART_KEY && error.cause instanceof SyntaxError,
-  );
-});
-
-// 9
-
-await check("Ошибка чтения сохраняет исходную причину", () => {
-  const cause = new Error("Access denied");
-
-  return throws(
-    () =>
-      readCart({
-        getItem() {
-          throw cause;
-        },
-      }),
-    StorageError,
-    (error) => error.cause === cause,
-  );
-});
-
-// 10
-
-await check("Ошибка записи вызывает StorageError", () => {
-  const cause = new Error("Quota exceeded");
-
-  return throws(
-    () =>
-      writeCart(savedCart, {
-        setItem() {
-          throw cause;
-        },
-      }),
-    StorageError,
-    (error) => error.key === CART_KEY && error.cause === cause,
-  );
-});
-
-// Debounce
-
-const calls = [];
-
-const delayed = debounce((value) => {
-  calls.push(value);
-}, 20);
-
-// 11
-
-await check("Debounce не выполняет функцию сразу", () => {
-  for (let i = 1; i <= 10; i++) {
-    delayed(i);
-  }
-
-  return calls.length === 0;
-});
-
-// 12
-
-await check("Десять вызовов объединяются в один", async () => {
-  await wait(80);
-
-  return calls.length === 1 && calls[0] === 10;
-});
-
-// 13
-
-await check("Flush выполняет последний ожидающий вызов", () => {
-  delayed(11);
-  delayed(12);
-
-  return delayed.flush() === true && calls.length === 2 && calls[1] === 12;
-});
-
-// 14
-
-await check("После flush таймер не вызывает функцию повторно", async () => {
-  await wait(80);
-
-  return calls.length === 2;
-});
-
-// 15
-
-await check(
-  "Flush без ожидающего вызова возвращает false",
-  () => delayed.flush() === false && calls.length === 2,
-);
-
-// Состояния каталога
-
 const store = new CartStore();
-
-let events = 0;
 
 store.addEventListener("statechange", () => {
   events++;
 });
 
-// 16
+const products = [
+  Product.fromJSON({
+    id: "cable",
+    title: "USB-кабель",
+    priceKopecks: 2990,
+    stock: 10,
+  }),
 
-await check(
-  "Начало загрузки меняет idle на loading",
-  () =>
-    store.snapshot.catalog.status === "idle" &&
-    store.setLoading() === true &&
-    store.snapshot.catalog.status === "loading" &&
-    events === 1,
+  Product.fromJSON({
+    id: "mouse",
+    title: "Мышь",
+    priceKopecks: 149000,
+    stock: 8,
+  }),
+];
+
+const discounts = promos.map(createDiscount);
+
+// Тестовые элементы добавляем в настоящий DOM,
+// иначе проверка фокуса не будет работать.
+
+const fixture = document.createElement("div");
+
+const catalogRoot = document.createElement("section");
+const cartRoot = document.createElement("section");
+const promoRoot = document.createElement("section");
+
+fixture.append(catalogRoot, cartRoot, promoRoot);
+
+document.body.append(fixture);
+
+const cartView = new CartView(store);
+
+const catalogView = new CatalogView(store, cartView.announce);
+
+const promoForm = new PromoForm(store, cartView.announce);
+
+catalogView.mount(catalogRoot);
+cartView.mount(cartRoot);
+promoForm.mount(promoRoot);
+
+function row(id = "cable") {
+  return cartRoot.querySelector(`[data-product-id="${id}"]`);
+}
+
+function input(id = "cable") {
+  return row(id).querySelector('[data-role="quantity"]');
+}
+
+function button(action, id = "cable") {
+  return row(id).querySelector(`[data-action="${action}"]`);
+}
+
+function quantity(id = "cable") {
+  return (
+    store.snapshot.cart.items.find((item) => item.productId === id)?.quantity ??
+    0
+  );
+}
+
+function status() {
+  return cartRoot.querySelector('[role="status"]');
+}
+
+function changeQuantity(value) {
+  const field = input();
+
+  field.focus();
+  field.value = value;
+
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function submitPromo(code) {
+  promoRoot.querySelector('[name="promo"]').value = code;
+
+  promoRoot.querySelector("form").dispatchEvent(
+    new Event("submit", {
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+// 1. Состояние загрузки
+
+check("Загрузка каталога показана текстом", () => {
+  store.setLoading();
+
+  return cartRoot.textContent.includes("Загрузка каталога");
+});
+
+// 2
+
+check(
+  "При загрузке role=status остаётся пустым",
+  () => status().textContent === "",
 );
 
-// 17
+// 3
 
-await check(
-  "Ошибка загрузки меняет статус на error",
-  () =>
-    store.setCatalogError("Ошибка сети") === true &&
-    store.snapshot.catalog.status === "error" &&
-    store.snapshot.catalog.error === "Ошибка сети" &&
-    events === 2,
-);
-
-// 18
-
-await check(
-  "Повторная загрузка очищает ошибку",
-  () =>
-    store.setLoading() === true &&
-    store.snapshot.catalog.status === "loading" &&
-    store.snapshot.catalog.error === null &&
-    events === 3,
-);
-
-// 19
-
-await check("Восстановление до ready запрещено", () =>
-  throws(() => store.restore(savedCart), ValidationError),
-);
-
-// 20
-
-await check("Успешная загрузка переводит каталог в ready", () => {
-  store.setCatalog([product], discounts);
+check("Ошибка загрузки показана текстом", () => {
+  store.setCatalogError("Ошибка сети");
 
   return (
-    store.snapshot.catalog.status === "ready" &&
-    store.snapshot.catalog.error === null &&
-    events === 4
+    catalogRoot.textContent.includes("Ошибка сети") &&
+    cartRoot.textContent.includes("Каталог не загружен")
   );
 });
 
-// Восстановление корзины
+// 4
+
+check("Пустая корзина показана текстом", () => {
+  store.setLoading();
+  store.setCatalog(products, discounts);
+
+  const message = cartRoot.querySelector('[data-role="message"]');
+
+  return !message.hidden && message.textContent === "Корзина пуста";
+});
+
+// 5
+
+check(
+  "Готовность каталога не объявляет итог",
+  () => status().textContent === "",
+);
+
+// 6
+
+check("Программное изменение не объявляет итог", () => {
+  store.add("cable");
+
+  return quantity() === 1 && status().textContent === "";
+});
+
+// 7. Доступные имена
+
+check("Поле имеет label и описание ошибки", () => {
+  const field = input();
+
+  const error = row().querySelector('[data-role="quantity-error"]');
+
+  return (
+    field.labels[0].textContent.includes("USB-кабель") &&
+    field.getAttribute("aria-describedby") === error.id
+  );
+});
+
+// 8
+
+check("Все кнопки имеют доступные имена", () =>
+  ["plus", "minus", "remove"].every((action) =>
+    button(action).getAttribute("aria-label").includes("USB-кабель"),
+  ),
+);
+
+// 9. Фокус после увеличения
+
+check("Плюс увеличивает количество и сохраняет фокус", () => {
+  const plus = button("plus");
+
+  plus.focus();
+  plus.click();
+
+  return (
+    quantity() === 2 &&
+    document.activeElement === plus &&
+    button("plus") === plus &&
+    status().textContent.includes(store.totals.payable.format())
+  );
+});
+
+// 10
+
+check("Минус сохраняет фокус на той же кнопке", () => {
+  const minus = button("minus");
+
+  minus.focus();
+  minus.click();
+
+  return quantity() === 1 && document.activeElement === minus;
+});
+
+// 11
+
+check("Минус при количестве 1 не удаляет товар", () => {
+  const minus = button("minus");
+  const before = events;
+
+  minus.click();
+
+  return (
+    quantity() === 1 &&
+    minus.getAttribute("aria-disabled") === "true" &&
+    events === before
+  );
+});
+
+// 12
+
+check("Enter применяет количество без потери фокуса", () => {
+  const field = input();
+
+  field.focus();
+  field.value = "4";
+
+  field.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+
+  return quantity() === 4 && document.activeElement === field;
+});
+
+// 13
+
+check("Ручное изменение сохраняет исходный input", () => {
+  const field = input();
+
+  changeQuantity("3");
+
+  return (
+    quantity() === 3 && input() === field && document.activeElement === field
+  );
+});
+
+// 14–17. Некорректное количество
+
+for (const value of ["0", "-1", "1.5", ""]) {
+  check(`Некорректный ввод ${JSON.stringify(value)}`, () => {
+    const before = events;
+    const previousStatus = status().textContent;
+    const field = input();
+
+    changeQuantity(value);
+
+    const error = row().querySelector('[data-role="quantity-error"]');
+
+    return (
+      quantity() === 3 &&
+      input().value === "3" &&
+      error.textContent !== "" &&
+      document.activeElement === field &&
+      status().textContent === previousStatus &&
+      events === before
+    );
+  });
+}
+
+// 18
+
+check("Количество выше остатка отклоняется", () => {
+  const before = events;
+
+  changeQuantity("11");
+
+  return quantity() === 3 && input().value === "3" && events === before;
+});
+
+// 19
+
+check("Плюс сохраняет фокус при достижении stock", () => {
+  store.setQuantity("cable", 9);
+
+  const plus = button("plus");
+
+  plus.focus();
+  plus.click();
+
+  return (
+    quantity() === 10 &&
+    document.activeElement === plus &&
+    plus.getAttribute("aria-disabled") === "true"
+  );
+});
+
+// 20
+
+check("Недоступный плюс не изменяет корзину", () => {
+  const before = events;
+
+  button("plus").click();
+
+  return quantity() === 10 && events === before;
+});
 
 // 21
 
-await check("Корзина и промокод восстанавливаются", () => {
-  const problems = store.restore(savedCart);
+check("Добавление из каталога объявляет итог", () => {
+  const previous = status().textContent;
+
+  catalogRoot.querySelector('[data-product-id="mouse"]').click();
 
   return (
-    problems.length === 0 &&
-    store.snapshot.cart.items[0].quantity === 3 &&
-    store.snapshot.cart.promoCode === "SALE15" &&
-    store.totals.subtotal.kopecks === 8970 &&
-    store.totals.payable.kopecks === 7624
+    quantity("mouse") === 1 &&
+    status().textContent !== previous &&
+    status().textContent.includes(store.totals.payable.format())
   );
 });
 
 // 22
 
-await check("Исчезнувшие товары и остатки проверяются", () => {
-  const problems = store.restore({
-    version: 1,
+check("Применение промокода объявляет итог", () => {
+  const previous = status().textContent;
 
-    items: [
-      {
-        productId: "missing",
-        quantity: 1,
-      },
-      {
-        productId: "cable",
-        quantity: 20,
-      },
-    ],
-
-    promoCode: null,
-  });
+  submitPromo("SALE15");
 
   return (
-    problems.length === 2 &&
-    store.snapshot.cart.items.length === 1 &&
-    store.snapshot.cart.items[0].quantity === 10
+    store.snapshot.cart.promoCode === "SALE15" &&
+    status().textContent !== previous &&
+    status().textContent.includes(store.totals.payable.format())
   );
 });
 
 // 23
 
-await check("Неизвестная версия отклоняется", () => {
-  const problems = store.restore({
-    version: 999,
-    items: [],
-    promoCode: null,
-  });
+check("Ошибочный промокод не объявляет новый итог", () => {
+  const previous = status().textContent;
 
-  return problems.length > 0 && store.snapshot.cart.items.length === 0;
+  submitPromo("UNKNOWN");
+
+  return (
+    store.snapshot.cart.promoCode === "SALE15" &&
+    status().textContent === previous
+  );
 });
 
-// 24
+// 24. Удаление и фокус
 
-await check("Другие промокоды тоже восстанавливаются", () => {
-  const problems = store.restore({
-    ...savedCart,
-    promoCode: "FROM3000",
-  });
+check("После удаления фокус переходит на следующую позицию", () => {
+  button("remove", "cable").click();
 
-  return problems.length === 0 && store.snapshot.cart.promoCode === "FROM3000";
+  return quantity("cable") === 0 && document.activeElement === input("mouse");
 });
 
 // 25
 
-await check("Сохраняются только необходимые данные", () => {
-  const raw = store.getSavedCart();
+check("После удаления последней позиции фокус на заголовке", () => {
+  button("remove", "mouse").click();
 
-  raw.items[0].quantity = 1000;
+  const heading = cartRoot.querySelector("h2");
 
   return (
-    raw.version === 1 &&
-    raw.items[0].priceKopecks === undefined &&
-    raw.items[0].stock === undefined &&
-    store.snapshot.cart.items[0].quantity === 3
+    store.snapshot.cart.items.length === 0 &&
+    heading.tabIndex === -1 &&
+    document.activeElement === heading
   );
 });
 
 // 26
 
-await check("Сохранение и восстановление работают вместе", () => {
-  store.restore(savedCart);
+check("После удаления показана пустая корзина", () => {
+  const message = cartRoot.querySelector('[data-role="message"]');
 
-  const save = debounce((raw) => {
-    writeCart(raw, memoryStorage);
-  }, 300);
+  return !message.hidden && message.textContent === "Корзина пуста";
+});
 
-  save(store.getSavedCart());
-  save.flush();
+// 27
 
-  const newStore = new CartStore();
+check("Восстановление не объявляет новый итог", () => {
+  const previous = status().textContent;
+  const previousNode = status();
 
-  newStore.setCatalog(
-    [
-      Product.fromJSON({
-        ...rawProduct,
-        priceKopecks: 3990,
-      }),
+  store.restore({
+    version: 1,
+
+    items: [
+      { productId: "cable", quantity: 1 },
+      { productId: "mouse", quantity: 1 },
     ],
-    discounts,
-  );
 
-  const problems = newStore.restore(readCart(memoryStorage));
+    promoCode: null,
+  });
 
   return (
-    problems.length === 0 &&
-    newStore.snapshot.cart.items[0].quantity === 3 &&
-    newStore.snapshot.cart.promoCode === "SALE15" &&
-    newStore.totals.subtotal.kopecks === 11970
+    quantity("cable") === 1 &&
+    quantity("mouse") === 1 &&
+    status() === previousNode &&
+    status().textContent === previous
   );
 });
+
+// 28
+
+check("Если следующей позиции нет, фокус на заголовке", () => {
+  button("remove", "mouse").click();
+
+  return (
+    quantity("cable") === 1 &&
+    document.activeElement === cartRoot.querySelector("h2")
+  );
+});
+
+// 29
+
+check("Изменение поля не перехватывает фокус после ухода с него", () => {
+  const field = input();
+  const plus = button("plus");
+
+  field.value = "2";
+
+  plus.focus();
+
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+
+  return quantity() === 2 && document.activeElement === plus;
+});
+
+// Очистка после тестов
+
+catalogView.destroy();
+cartView.destroy();
+promoForm.destroy();
+
+fixture.remove();
 
 // Итог
 
