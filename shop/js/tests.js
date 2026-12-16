@@ -1,260 +1,399 @@
-import { Money } from "./models/Money.js";
+import { Component } from "./components/Component.js";
+import { CatalogView } from "./components/CatalogView.js";
+import { CartView } from "./components/CartView.js";
+import { PromoForm } from "./components/PromoForm.js";
+
 import { Product } from "./models/Product.js";
 import { CartStore } from "./store/CartStore.js";
-import { ValidationError } from "./errors.js";
 
-import { Discount } from "./discounts/Discount.js";
-import { PercentDiscount } from "./discounts/PercentDiscount.js";
-import { FixedDiscount } from "./discounts/FixedDiscount.js";
-import { ThresholdDiscount } from "./discounts/ThresholdDiscount.js";
-import { createDiscount } from "./discounts/createDiscount.js";
 import { promos } from "./discounts/promos.js";
+import { createDiscount } from "./discounts/createDiscount.js";
 
 let passed = 0;
 let total = 0;
 
-document.querySelector("h2").textContent = "6.3. Скидки и полиморфизм";
+document.querySelector("h2").textContent = "6.4. Компоненты-классы";
 
-function check(condition, message) {
+function check(message, fn) {
   total++;
 
-  console.assert(condition, message);
+  let success = false;
 
-  if (condition) {
+  try {
+    success = Boolean(fn());
+  } catch (error) {
+    console.error(message, error);
+  }
+
+  console.assert(success, message);
+
+  if (success) {
     passed++;
   }
 }
 
-function checkThrows(fn, ErrorType, message) {
-  let correctError = false;
+// Тестовый наследник Component
 
-  try {
-    fn();
-  } catch (error) {
-    correctError = error instanceof ErrorType;
+class TestComponent extends Component {
+  mounts = 0;
+  destroys = 0;
+  events = 0;
+  signal = null;
+  abortedOnDestroy = false;
+
+  onMount(root, signal) {
+    this.mounts++;
+    this.signal = signal;
+
+    root.addEventListener("test", this.#handleEvent, { signal });
   }
 
-  check(correctError, message);
+  onDestroy() {
+    this.destroys++;
+
+    this.abortedOnDestroy = this.signal.aborted;
+  }
+
+  #handleEvent = () => {
+    this.events++;
+  };
 }
 
-const discounts = promos.map(createDiscount);
+const root = document.createElement("div");
+const component = new TestComponent();
 
-const [percent, fixed, threshold] = discounts;
-
-// Фабрика и наследование
-
-check(
-  percent instanceof PercentDiscount && percent instanceof Discount,
-  "Процентная скидка создана фабрикой",
-);
+// 1
 
 check(
-  fixed instanceof FixedDiscount && fixed instanceof Discount,
-  "Фиксированная скидка создана фабрикой",
+  "Конструктор не вызывает onMount",
+  () => component.mounts === 0 && component.signal === null,
 );
+
+// 2
 
 check(
-  threshold instanceof ThresholdDiscount && threshold instanceof Discount,
-  "Пороговая скидка создана фабрикой",
+  "Первый mount создаёт подписки",
+  () => component.mount(root) === true && component.mounts === 1,
 );
 
-check(percent.code === "SALE15", "Промокод сохранён");
+const firstSignal = component.signal;
 
-checkThrows(
+// 3
+
+check(
+  "Повторный mount ничего не делает",
   () =>
-    createDiscount({
-      code: "UNKNOWN",
-      type: "unknown",
-    }),
-  ValidationError,
-  "Неизвестный тип скидки",
+    component.mount(root) === false &&
+    component.mounts === 1 &&
+    component.signal === firstSignal,
 );
 
-checkThrows(
-  () =>
-    createDiscount({
-      code: "INVALID",
-      type: "toString",
-    }),
-  ValidationError,
-  "Словарь защищён от унаследованных свойств",
-);
+// 4
 
-checkThrows(
-  () =>
-    createDiscount({
-      code: "INVALID",
-      type: "fixed",
-      amountKopecks: -100,
-    }),
-  ValidationError,
-  "Некорректная сумма скидки",
-);
+check("Обработчик выполняется ровно один раз", () => {
+  root.dispatchEvent(new Event("test"));
 
-checkThrows(
-  () => percent.apply(8970),
-  ValidationError,
-  "apply принимает только Money",
-);
-
-// Процентная скидка
-
-const original = Money.fromKopecks(8970);
-const discounted = percent.apply(original);
-
-check(discounted instanceof Money, "apply возвращает Money");
-
-check(
-  discounted.kopecks === 7624 && original.subtract(discounted).kopecks === 1346,
-  "SALE15 округляет скидку до 1346 копеек",
-);
-
-check(
-  original.kopecks === 8970 && original !== discounted,
-  "Исходный Money не изменяется",
-);
-
-// Фиксированная скидка
-
-check(
-  fixed.apply(Money.fromKopecks(8970)).kopecks === 0,
-  "Итог не становится отрицательным",
-);
-
-check(
-  fixed.apply(Money.fromKopecks(100000)).kopecks === 50000,
-  "Фиксированная скидка 500 рублей",
-);
-
-// Пороговая скидка
-
-check(
-  threshold.apply(Money.fromKopecks(299999)).kopecks === 299999,
-  "Ниже порога скидка не применяется",
-);
-
-check(
-  threshold.apply(Money.fromKopecks(300000)).kopecks === 270000,
-  "Скидка применяется на границе порога",
-);
-
-check(
-  threshold.apply(Money.fromKopecks(400000)).kopecks === 370000,
-  "Скидка применяется выше порога",
-);
-
-// Интеграция с CartStore
-
-const product = Product.fromJSON({
-  id: "cable",
-  title: "USB-кабель",
-  priceKopecks: 2990,
-  stock: 10,
+  return component.events === 1;
 });
+
+// 5
+
+check(
+  "destroy отменяет сигнал до onDestroy",
+  () =>
+    component.destroy() === true &&
+    firstSignal.aborted &&
+    component.abortedOnDestroy &&
+    component.destroys === 1,
+);
+
+// 6
+
+check("После destroy обработчик не вызывается", () => {
+  root.dispatchEvent(new Event("test"));
+
+  return component.events === 1;
+});
+
+// 7
+
+check(
+  "Повторный destroy ничего не делает",
+  () => component.destroy() === false && component.destroys === 1,
+);
+
+// 8
+
+check(
+  "Повторный mount создаёт новый сигнал",
+  () =>
+    component.mount(root) === true &&
+    component.signal !== firstSignal &&
+    !component.signal.aborted,
+);
+
+// 9
+
+check("После повторного mount подписка работает", () => {
+  root.dispatchEvent(new Event("test"));
+
+  return component.events === 2;
+});
+
+// 10
+
+check("Некорректный root вызывает TypeError", () => {
+  try {
+    new Component().mount(null);
+  } catch (error) {
+    return error instanceof TypeError;
+  }
+
+  return false;
+});
+
+component.destroy();
+
+// Интеграционные тесты компонентов
 
 const store = new CartStore();
 
-let events = 0;
+const products = [
+  Product.fromJSON({
+    id: "cable",
+    title: "USB-кабель",
+    priceKopecks: 2990,
+    stock: 10,
+  }),
 
-store.addEventListener("statechange", () => {
-  events++;
-});
+  Product.fromJSON({
+    id: "monitor",
+    title: "Монитор",
+    priceKopecks: 1999000,
+    stock: 0,
+  }),
+];
 
-store.setCatalog([product], discounts);
+store.setCatalog(products, promos.map(createDiscount));
 
-store.add("cable");
-store.add("cable");
-store.add("cable");
+const catalogRoot = document.createElement("div");
+const cartRoot = document.createElement("div");
+const promoRoot = document.createElement("div");
 
-check(
-  store.totals.subtotal instanceof Money &&
-    store.totals.subtotal.kopecks === 8970,
-  "Три товара дают ровно 8970 копеек",
-);
+const catalogView = new CatalogView(store);
+const cartView = new CartView(store);
+const promoForm = new PromoForm(store);
 
-check(
-  store.totals.discount.kopecks === 0 && store.totals.payable.kopecks === 8970,
-  "Без промокода скидка отсутствует",
-);
+catalogView.mount(catalogRoot);
+cartView.mount(cartRoot);
+promoForm.mount(promoRoot);
 
-const beforePromo = events;
-
-store.applyPromo("SALE15");
-
-check(
-  store.totals.discount.kopecks === 1346 &&
-    store.totals.payable.kopecks === 7624,
-  "CartStore рассчитывает процентную скидку",
-);
-
-check(
-  events === beforePromo + 1,
-  "Применение промокода отправляет одно событие",
-);
-
-// Неизвестный промокод
-
-const beforeUnknown = events;
-
-let rejected = false;
-
-try {
-  store.applyPromo("UNKNOWN");
-} catch (error) {
-  rejected = error instanceof ValidationError;
+function quantity() {
+  return (
+    store.snapshot.cart.items.find((item) => item.productId === "cable")
+      ?.quantity ?? 0
+  );
 }
 
+function addButton() {
+  return catalogRoot.querySelector('[data-product-id="cable"]');
+}
+
+function quantityInput() {
+  return cartRoot.querySelector('[data-role="quantity"]');
+}
+
+function clickCart(action) {
+  cartRoot.querySelector(`[data-action="${action}"]`).click();
+}
+
+function submitPromo(code) {
+  promoRoot.querySelector('[name="promo"]').value = code;
+
+  promoRoot.querySelector("form").dispatchEvent(
+    new Event("submit", {
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+// 11
+
 check(
-  rejected &&
+  "Каталог отображает все товары",
+  () => catalogRoot.querySelectorAll('[data-action="add"]').length === 2,
+);
+
+// 12
+
+check(
+  "Товар без остатка нельзя добавить",
+  () => catalogRoot.querySelector('[data-product-id="monitor"]').disabled,
+);
+
+// 13
+
+check("Кнопка каталога добавляет товар", () => {
+  addButton().click();
+
+  return quantity() === 1;
+});
+
+// 14
+
+check("Повторный mount не дублирует добавление", () => {
+  catalogView.mount(catalogRoot);
+
+  addButton().click();
+
+  return quantity() === 2;
+});
+
+// 15
+
+check("CartView реагирует на statechange", () => quantityInput().value === "2");
+
+// 16
+
+check("Кнопка плюс увеличивает количество", () => {
+  clickCart("plus");
+
+  return quantity() === 3 && quantityInput().value === "3";
+});
+
+// 17
+
+check("Кнопка минус уменьшает количество", () => {
+  clickCart("minus");
+
+  return quantity() === 2;
+});
+
+// 18
+
+check("Некорректное количество отклоняется", () => {
+  const input = quantityInput();
+
+  input.value = "0";
+
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+
+  return (
+    quantity() === 2 &&
+    cartRoot.querySelector('[data-role="quantity-error"]').textContent !== ""
+  );
+});
+
+// 19
+
+check("PromoForm применяет промокод", () => {
+  submitPromo("SALE15");
+
+  return (
     store.snapshot.cart.promoCode === "SALE15" &&
-    store.totals.payable.kopecks === 7624 &&
-    events === beforeUnknown,
-  "Неизвестный промокод сохраняет действующий",
-);
+    store.totals.payable.kopecks === 5083 &&
+    cartRoot
+      .querySelector('[data-role="payable"]')
+      .textContent.includes(store.totals.payable.format())
+  );
+});
 
-// Замена промокода
+// 20
 
-store.applyPromo("MINUS500");
+check("Ошибка промокода не сбрасывает скидку", () => {
+  submitPromo("UNKNOWN");
 
-check(
-  store.snapshot.cart.promoCode === "MINUS500" &&
-    store.totals.payable.kopecks === 0,
-  "Новый промокод заменяет предыдущий",
-);
+  return (
+    store.snapshot.cart.promoCode === "SALE15" &&
+    promoRoot.querySelector('[data-role="error"]').textContent !== ""
+  );
+});
 
-// Пересчёт при изменении количества
+// 21
 
-store.setQuantity("cable", 4);
+check("CatalogView не перерисовывается после destroy", () => {
+  catalogView.destroy();
 
-check(
-  store.totals.subtotal.kopecks === 11960 &&
-    store.totals.discount.kopecks === 11960 &&
-    store.totals.payable.kopecks === 0,
-  "Скидка пересчитывается при изменении количества",
-);
+  const previous = catalogRoot.firstElementChild;
 
-// Сброс промокода
+  store.setQuantity("cable", 3);
 
-store.applyPromo(null);
+  return catalogRoot.firstElementChild === previous;
+});
 
-check(
-  store.snapshot.cart.promoCode === null &&
-    store.totals.discount.kopecks === 0 &&
-    store.totals.payable.kopecks === 11960,
-  "Сброс промокода восстанавливает полную стоимость",
-);
+// 22
 
-// Чтение totals не отправляет события
+check("Отключённый CatalogView не обрабатывает click", () => {
+  addButton().click();
 
-const beforeRead = events;
+  return quantity() === 3;
+});
 
-const totalsA = store.totals;
-const totalsB = store.totals;
+// 23
 
-check(
-  events === beforeRead && totalsA.payable.equals(totalsB.payable),
-  "Чтение итогов не изменяет состояние",
-);
+check("CartView не перерисовывается после destroy", () => {
+  cartView.destroy();
+
+  store.setQuantity("cable", 4);
+
+  return quantityInput().value === "3" && quantity() === 4;
+});
+
+// 24
+
+check("PromoForm не обновляется после destroy", () => {
+  promoForm.destroy();
+
+  store.applyPromo("MINUS500");
+
+  return promoRoot
+    .querySelector('[data-role="active-promo"]')
+    .textContent.includes("SALE15");
+});
+
+// 25
+
+check("Компоненты работают после повторного mount", () => {
+  catalogView.mount(catalogRoot);
+  cartView.mount(cartRoot);
+  promoForm.mount(promoRoot);
+
+  addButton().click();
+
+  return (
+    quantity() === 5 &&
+    quantityInput().value === "5" &&
+    promoRoot
+      .querySelector('[data-role="active-promo"]')
+      .textContent.includes("MINUS500")
+  );
+});
+
+// 26
+
+check("Кнопка удаления удаляет позицию", () => {
+  clickCart("remove");
+
+  return (
+    store.snapshot.cart.items.length === 0 &&
+    cartRoot.textContent.includes("Корзина пуста")
+  );
+});
+
+// 27
+
+check("Кнопка сброса удаляет промокод", () => {
+  promoRoot.querySelector('[data-action="reset"]').click();
+
+  return store.snapshot.cart.promoCode === null;
+});
+
+// Очистка подписок
+
+catalogView.destroy();
+cartView.destroy();
+promoForm.destroy();
 
 // Итог
 

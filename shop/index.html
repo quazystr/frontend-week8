@@ -6,57 +6,19 @@
     <title>Корзина магазина</title>
   </head>
   <body>
-    <h1>Корзина магазина</h1>
+    <header>
+      <h1>Корзина магазина</h1>
+    </header>
 
-    <h2>Каталог</h2>
+    <main>
+      <section id="catalog"></section>
 
-    <ul id="catalog"></ul>
+      <section id="cart"></section>
 
-    <h2>Управление корзиной</h2>
+      <section id="promo"></section>
 
-    <button id="add">Добавить USB-кабель</button>
-
-    <p>
-      <label for="quantity">Количество USB-кабелей</label>
-      <input id="quantity" type="number" value="3" />
-
-      <button id="set-quantity">Изменить количество</button>
-    </p>
-
-    <button id="remove">Удалить USB-кабель</button>
-    <button id="clear">Очистить корзину</button>
-
-    <p id="error" role="alert"></p>
-
-    <h2>Промокоды</h2>
-
-    <p>SALE15 — скидка 15%</p>
-    <p>MINUS500 — скидка 500 ₽</p>
-    <p>FROM3000 — скидка 300 ₽ от 3000 ₽</p>
-
-    <p>
-      <label for="promo">Промокод</label>
-      <input id="promo" value="SALE15" />
-
-      <button id="apply-promo">Применить</button>
-      <button id="remove-promo">Сбросить</button>
-    </p>
-
-    <p id="promo-error" role="alert"></p>
-
-    <p id="active-promo"></p>
-
-    <h2>Стоимость корзины</h2>
-
-    <p>Сумма позиций: <strong id="subtotal"></strong></p>
-    <p>Скидка: <strong id="discount"></strong></p>
-    <p>К оплате: <strong id="payable"></strong></p>
-
-    <h2>Состояние корзины</h2>
-
-    <pre id="result"></pre>
-
-    <p id="events"></p>
+      <p id="error" role="alert"></p>
+    </main>
 
     <script type="module" src="./js/main.js"></script>
   </body>
