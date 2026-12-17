@@ -1,3 +1,4 @@
+import { Discount } from "../discounts/Discount.js";
 import { Cart } from "../models/Cart.js";
 import { Product } from "../models/Product.js";
 import { Money } from "../models/Money.js";
@@ -145,7 +146,7 @@ export class CartStore extends EventTarget {
       !Array.isArray(discounts) ||
       !discounts.every(
         (item) =>
-          item && typeof item.code === "string" && item.code.trim() !== "",
+          item instanceof Discount && Object.isFrozen(item),
       )
     ) {
       throw new ValidationError("Некорректные скидки", "discounts");

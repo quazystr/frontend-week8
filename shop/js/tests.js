@@ -1,3 +1,4 @@
+import { ValidationError } from "./errors.js";
 import { Product } from "./models/Product.js";
 import { CartStore } from "./store/CartStore.js";
 
@@ -448,6 +449,25 @@ check("Изменение поля не перехватывает фокус п
   field.dispatchEvent(new Event("change", { bubbles: true }));
 
   return quantity() === 2 && document.activeElement === plus;
+});
+
+// 30
+
+check("Магазин отклоняет изменяемый объект скидки", () => {
+  const testStore = new CartStore();
+  const discount = { code: "TEST", apply: (total) => total };
+
+  try {
+    testStore.setCatalog(products, [discount]);
+  } catch (error) {
+    return (
+      error instanceof ValidationError &&
+      error.field === "discounts" &&
+      testStore.snapshot.catalog.status === "idle"
+    );
+  }
+
+  return false;
 });
 
 // Очистка после тестов
