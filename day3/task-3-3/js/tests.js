@@ -99,5 +99,23 @@ check(
   "Повторный destroy безопасен",
 );
 
+// Ошибка первого render не должна оставлять подписки на форме.
+
+const otherForm = document.createElement("form");
+let renderFailed = false;
+
+try {
+  new FormWatcher(otherForm, "#stats");
+} catch (error) {
+  renderFailed = error instanceof TypeError;
+}
+
+const submitAfterError = emit("submit", otherForm);
+
+check(
+  renderFailed && !submitAfterError.defaultPrevented,
+  "После ошибки создания FormWatcher отправка формы остаётся доступной",
+);
+
 document.getElementById("result").textContent =
   `Пройдено ${passed} из ${total} проверок`;

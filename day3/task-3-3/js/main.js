@@ -10,11 +10,11 @@ export class FormWatcher {
     this.#form = form;
     this.#output = output;
 
+    this.render();
+
     form.addEventListener("input", this);
     form.addEventListener("submit", this);
     form.addEventListener("reset", this);
-
-    this.render();
   }
 
   handleEvent(event) {
