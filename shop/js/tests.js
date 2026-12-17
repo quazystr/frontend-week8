@@ -1,3 +1,4 @@
+import { debounce } from "./debounce.js";
 import { ValidationError } from "./errors.js";
 import { Product } from "./models/Product.js";
 import { CartStore } from "./store/CartStore.js";
@@ -468,6 +469,23 @@ check("Магазин отклоняет изменяемый объект ск�
   }
 
   return false;
+});
+
+// 31
+
+check("debounce сохраняет this и аргументы последнего вызова", () => {
+  const save = debounce(function (value) {
+    this.value = value;
+  });
+
+  const first = { save, value: 0 };
+  const second = { save, value: 0 };
+
+  first.save(1);
+  second.save(2);
+  save.flush();
+
+  return first.value === 0 && second.value === 2 && save.flush() === false;
 });
 
 // Очистка после тестов

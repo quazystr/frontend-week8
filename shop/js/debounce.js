@@ -1,6 +1,7 @@
 export function debounce(fn, delay = 300) {
   let timer = null;
   let lastArgs = [];
+  let lastThis;
 
   function flush() {
     if (timer === null) {
@@ -10,17 +11,20 @@ export function debounce(fn, delay = 300) {
     clearTimeout(timer);
 
     const args = lastArgs;
+    const context = lastThis;
 
     timer = null;
     lastArgs = [];
+    lastThis = undefined;
 
-    fn(...args);
+    fn.apply(context, args);
 
     return true;
   }
 
   function debounced(...args) {
     lastArgs = args;
+    lastThis = this;
 
     if (timer !== null) {
       clearTimeout(timer);
