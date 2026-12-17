@@ -101,6 +101,22 @@ try {
     );
   }
 
+  // Допустимый JSON, который нельзя показать как объект задачи
+
+  for (const value of [null, [], "текст", 42, false]) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+
+    let rejected = false;
+
+    try {
+      loadRaw();
+    } catch (error) {
+      rejected = error instanceof TypeError;
+    }
+
+    check(rejected, `loadRaw отклоняет ${JSON.stringify(value)}`);
+  }
+
   // Повреждённый JSON
 
   localStorage.setItem(STORAGE_KEY, "{broken");

@@ -17,7 +17,13 @@ export function loadRaw(storage = localStorage) {
     throw new Error("Задача не найдена");
   }
 
-  return JSON.parse(saved);
+  const raw = JSON.parse(saved);
+
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new TypeError("В хранилище ожидался объект задачи");
+  }
+
+  return raw;
 }
 
 export function restoreTask(storage = localStorage) {
