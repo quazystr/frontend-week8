@@ -145,5 +145,31 @@ checkThrows(
   "Некорректный порог",
 );
 
+// Параметры нельзя изменить в обход проверок конструктора.
+
+checkThrows(() => {
+  percent.percent = -10;
+}, TypeError, "Процент защищён от изменения");
+
+checkThrows(() => {
+  fixed.amount = -100;
+}, TypeError, "Сумма фиксированной скидки защищена");
+
+checkThrows(() => {
+  threshold.threshold = 0;
+}, TypeError, "Порог скидки защищён");
+
+checkThrows(() => {
+  threshold.amount = -100;
+}, TypeError, "Сумма пороговой скидки защищена");
+
+check(
+  percent.apply(10000) === 8500 &&
+    fixed.apply(20000) === 10000 &&
+    threshold.apply(200000) === 200000 &&
+    threshold.apply(300000) === 270000,
+  "После попыток записи расчёты остались прежними",
+);
+
 document.getElementById("result").textContent =
   `Пройдено ${passed} из ${total} проверок`;

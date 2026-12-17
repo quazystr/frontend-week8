@@ -23,6 +23,8 @@ export class PercentDiscount extends Discount {
     }
 
     this.percent = percent;
+
+    Object.freeze(this);
   }
 
   apply(totalKopecks) {
@@ -47,6 +49,8 @@ export class FixedDiscount extends Discount {
     }
 
     this.amount = amount;
+
+    Object.freeze(this);
   }
 
   apply(totalKopecks) {
@@ -75,6 +79,8 @@ export class ThresholdDiscount extends Discount {
 
     this.threshold = threshold;
     this.amount = amount;
+
+    Object.freeze(this);
   }
 
   apply(totalKopecks, originalTotal = totalKopecks) {
