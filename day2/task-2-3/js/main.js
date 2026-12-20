@@ -2,60 +2,6 @@ import { Task } from "./task.js";
 
 export { Task };
 
-export class Task {
-  #id;
-  #title;
-  #done;
-
-  constructor(raw) {
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new TypeError("Ожидается объект задачи");
-    }
-
-    const { id, title, done } = raw;
-
-    if (typeof id !== "string" || !id.trim()) {
-      throw new TypeError("Некорректный id");
-    }
-
-    if (typeof title !== "string" || !title.trim()) {
-      throw new TypeError("Некорректное название");
-    }
-
-    if (typeof done !== "boolean") {
-      throw new TypeError("done должен быть boolean");
-    }
-
-    this.#id = id;
-    this.#title = title;
-    this.#done = done;
-  }
-
-  get id() {
-    return this.#id;
-  }
-
-  get title() {
-    return this.#title;
-  }
-
-  get done() {
-    return this.#done;
-  }
-
-  static fromJSON(raw) {
-    return new Task(raw);
-  }
-
-  toJSON() {
-    return {
-      id: this.#id,
-      title: this.#title,
-      done: this.#done,
-    };
-  }
-}
-
 // Демонстрация
 
 const task = new Task({
@@ -76,3 +22,14 @@ console.log("Восстановленный экземпляр:", restored);
 console.log("task:", task instanceof Task);
 console.log("raw:", raw instanceof Task);
 console.log("restored:", restored instanceof Task);
+
+const output = document.getElementById("demo");
+
+if (output) {
+  output.textContent = [
+    "JSON: " + json,
+    "Исходная задача instanceof Task: " + (task instanceof Task),
+    "После JSON.parse instanceof Task: " + (raw instanceof Task),
+    "После Task.fromJSON instanceof Task: " + (restored instanceof Task),
+  ].join("\n");
+}
