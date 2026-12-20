@@ -84,6 +84,27 @@ flush();
 
 check(data.get("name") === "Alex", "Сохранение");
 
+// Тот же класс с немедленной записью темы
+const instantStore = new LoggedDebouncedValidatedStore(
+  storage,
+  validateSetting,
+  immediate,
+  log,
+);
+
+instantStore.set("theme", "dark");
+check(data.get("theme") === "dark", "Тема записана без flush");
+check(logs[1] === "Запланировано: theme=dark", "Текст лога цепочки");
+checkThrows(
+  () => instantStore.set("theme", "blue"),
+  RangeError,
+  "Некорректная тема отклонена сразу",
+);
+check(
+  data.get("theme") === "dark" && logs.length === 2,
+  "Ошибка не меняет тему и не добавляет лог",
+);
+
 // Очистка перед проверкой композиции
 
 data.clear();
